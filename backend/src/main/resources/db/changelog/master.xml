@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <include file="changes/20261201-1600-create-users.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261201-1600-create-listings.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261201-1600-create-listing-photos.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261201-1600-create-saved-listings.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261201-1600-create-viewing-requests.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261201-1700-adopt-uuidv7.xml" relativeToChangelogFile="true"/>
+</databaseChangeLog>

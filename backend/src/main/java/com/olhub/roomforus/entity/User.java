@@ -1,0 +1,23 @@
+package com.olhub.roomforus.entity;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.Setter;
+
+@Getter
+@Setter
+@Entity
+@Table(name = "users")
+public class User extends AuditEntity {
+
+    @Column(nullable = false, length = 150)
+    private String fullName;
+
+    @Column(nullable = false, length = 254, unique = true)
+    private String email;
+
+    @Column(nullable = false, length = 255)
+    private String passwordHash;
+}
