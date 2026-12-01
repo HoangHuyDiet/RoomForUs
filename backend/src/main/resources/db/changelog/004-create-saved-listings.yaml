@@ -1,0 +1,19 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-create-saved-listings
+      author: roomforus
+      logicalFilePath: db/changelog/db.changelog-master.yaml
+      changes:
+        - sql:
+            sql: |
+              CREATE TABLE saved_listings (
+                user_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+                listing_id BIGINT NOT NULL REFERENCES listings (id) ON DELETE CASCADE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, listing_id)
+              );
+
+              CREATE INDEX idx_saved_listings_listing ON saved_listings (listing_id);
+      rollback:
+        - dropTable:
+            tableName: saved_listings
