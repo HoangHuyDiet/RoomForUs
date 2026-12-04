@@ -10,7 +10,9 @@ Từ thư mục `backend`, đặt `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` và `JW
 .\mvnw.cmd spring-boot:run
 ```
 
-Swagger UI mở tại `http://localhost:8080/swagger-ui.html`. Backend xác thực bearer token có UUID tài khoản trong claim `sub` và thời hạn trong claim `exp`. API đăng nhập sẽ được triển khai cùng module tài khoản.
+Swagger UI mở tại `http://localhost:8080/swagger-ui.html`. Module tài khoản dùng `POST /api/v1/auth/register`, `POST /api/v1/auth/login` và `GET /api/v1/auth/me`. Gửi `Authorization: Bearer <accessToken>` khi đọc hồ sơ. Token có hiệu lực một giờ.
+
+Chạy riêng unit test xác thực bằng `./mvnw -Dtest=AuthServiceTest,JwtServiceTest test`. Test tích hợp `AuthFlowTest` dùng PostgreSQL và chạy trong quy trình CI bên dưới.
 
 ## Migration và kiểm thử
 
