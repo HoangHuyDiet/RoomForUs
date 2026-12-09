@@ -1,0 +1,35 @@
+package com.olhub.roomforus.advice;
+
+import com.olhub.roomforus.dto.enums.ErrorCode;
+import com.olhub.roomforus.dto.response.ResponseGeneral;
+import com.olhub.roomforus.exception.BaseException;
+import com.olhub.roomforus.service.message.MessageService;
+import java.util.Locale;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice
+@RequiredArgsConstructor
+public class GlobalExceptionHandler {
+
+    private final MessageService messages;
+
+    @ExceptionHandler(BaseException.class)
+    public ResponseEntity<ResponseGeneral<Void>> handleBusinessError(BaseException exception, Locale locale) {
+        return response(exception.getErrorCode(), locale);
+    }
+
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    public ResponseEntity<ResponseGeneral<Void>> handleInvalidRequest(Locale locale) {
+        return response(ErrorCode.VALIDATION_ERROR, locale);
+    }
+
+    private ResponseEntity<ResponseGeneral<Void>> response(ErrorCode error, Locale locale) {
+        return ResponseEntity.status(error.getStatus())
+                .body(ResponseGeneral.error(error.name(), messages.getMessage(error.getMessageKey(), locale)));
+    }
+}
