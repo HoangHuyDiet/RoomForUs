@@ -2,6 +2,20 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 # Getting Started
 
+## Kiểm tra đăng ký và đăng nhập trên Android
+
+Khởi động [backend RoomForUs](../backend/README.md) ở cổng 8080 với các biến PostgreSQL và JWT. Kết nối điện thoại Android bằng USB, bật USB debugging và chấp nhận kết nối trên điện thoại. Trong thư mục `frontend`, chạy:
+
+```powershell
+adb devices
+adb reverse tcp:8080 tcp:8080
+npm.cmd run android
+```
+
+Nếu `adb` chưa có trong PATH, dùng `& "$env:ANDROID_HOME\platform-tools\adb.exe"` để chạy hai lệnh ADB. Bản debug gọi API qua cổng USB đã ánh xạ. Với bản release, đặt URL HTTPS của backend trong `src/config/api.ts` trước khi build.
+
+Tạo hai tài khoản với hai email thử nghiệm khác nhau. Đăng nhập tài khoản thứ nhất, kiểm tra thông tin trên màn **Tài khoản**, đăng xuất, rồi lặp lại với tài khoản còn lại. Màn **Tài khoản** đọc dữ liệu từ API được bảo vệ bằng Bearer JWT. Phiên đăng nhập được giữ trong bộ nhớ và kết thúc khi app đóng hẳn.
+
 > **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
 
 ## Step 1: Start Metro

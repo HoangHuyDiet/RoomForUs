@@ -1,0 +1,387 @@
+import { useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import type { TextInputProps } from 'react-native';
+import { authApi, AuthApiError } from './api';
+import type { User } from './api';
+
+type Session = { token: string; user: User };
+
+const colors = {
+  ink: '#17352D',
+  muted: '#546961',
+  green: '#146B52',
+  soft: '#EAF4ED',
+  paper: '#F7F9F6',
+  white: '#FFFFFF',
+  border: '#DFE7E1',
+  error: '#A92827',
+};
+
+function Field({ label, ...props }: TextInputProps & { label: string }) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        placeholderTextColor={colors.muted}
+        style={styles.input}
+        {...props}
+      />
+    </View>
+  );
+}
+
+function PrimaryAction({
+  label,
+  busy,
+  onPress,
+}: {
+  label: string;
+  busy: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: busy, busy }}
+      disabled={busy}
+      onPress={onPress}
+      style={[styles.action, busy && styles.disabled]}
+    >
+      {busy ? (
+        <ActivityIndicator color={colors.white} />
+      ) : (
+        <Text style={styles.actionText}>{label}</Text>
+      )}
+    </Pressable>
+  );
+}
+
+export default function AuthScreen() {
+  const [registering, setRegistering] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const inFlight = useRef(false);
+
+  function changeMode(next: boolean) {
+    setRegistering(next);
+    setPassword('');
+    setConfirmation('');
+    setShowPassword(false);
+    setError('');
+    setNotice('');
+  }
+
+  async function submit() {
+    if (inFlight.current) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password || (registering && !fullName.trim())) {
+      setError('Vui lòng nhập đầy đủ thông tin.');
+      return;
+    }
+    if (registering && (password.length < 8 || password !== confirmation)) {
+      setError(
+        password.length < 8
+          ? 'Mật khẩu cần ít nhất 8 ký tự.'
+          : 'Hai mật khẩu chưa khớp.',
+      );
+      return;
+    }
+
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      const credentials = { email: trimmedEmail, password };
+      if (registering) {
+        await authApi.register({ ...credentials, fullName: fullName.trim() });
+        changeMode(false);
+        setNotice('Tạo tài khoản thành công. Bạn có thể đăng nhập ngay.');
+      } else {
+        const { accessToken } = await authApi.login(credentials);
+        const user = await authApi.me(accessToken);
+        setSession({ token: accessToken, user });
+        setPassword('');
+        setShowPassword(false);
+      }
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
+      );
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function refreshProfile() {
+    if (!session || inFlight.current) {
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const user = await authApi.me(session.token);
+      setSession({ ...session, user });
+    } catch (failure) {
+      if (failure instanceof AuthApiError && failure.status === 401) {
+        setSession(null);
+      }
+      setError(
+        failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
+      );
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  function signOut() {
+    setSession(null);
+    setEmail('');
+    setFullName('');
+    changeMode(false);
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.screen}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.brand}>RoomForUs</Text>
+        {session ? (
+          <>
+            <Text accessibilityRole="header" style={styles.title}>
+              Tài khoản
+            </Text>
+            <View style={styles.profile}>
+              <Text style={styles.name}>{session.user.fullName}</Text>
+              <Text style={styles.description}>{session.user.email}</Text>
+            </View>
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            ) : null}
+            <PrimaryAction
+              label="Làm mới hồ sơ"
+              busy={busy}
+              onPress={refreshProfile}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Đăng xuất"
+              disabled={busy}
+              onPress={signOut}
+              style={styles.secondary}
+            >
+              <Text style={styles.link}>Đăng xuất</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <View style={styles.intro}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {registering ? 'Tạo tài khoản' : 'Tìm chỗ ở.\nThêm an tâm.'}
+              </Text>
+              <Text style={styles.description}>
+                {registering
+                  ? 'Một tài khoản để tìm phòng và đăng tin.'
+                  : 'Đăng nhập để tìm căn phòng hợp với bạn.'}
+              </Text>
+            </View>
+            {registering ? (
+              <Field
+                label="Họ và tên"
+                placeholder="Nhập họ và tên"
+                value={fullName}
+                onChangeText={setFullName}
+                autoComplete="name"
+                maxLength={150}
+                editable={!busy}
+              />
+            ) : null}
+            <Field
+              label="Email"
+              placeholder="Nhập email"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              keyboardType="email-address"
+              maxLength={254}
+              editable={!busy}
+            />
+            <Field
+              label="Mật khẩu"
+              placeholder={registering ? 'Ít nhất 8 ký tự' : 'Nhập mật khẩu'}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoComplete={registering ? 'new-password' : 'current-password'}
+              editable={!busy}
+            />
+            {registering ? (
+              <Field
+                label="Nhập lại mật khẩu"
+                placeholder="Xác nhận mật khẩu"
+                value={confirmation}
+                onChangeText={setConfirmation}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoComplete="new-password"
+                editable={!busy}
+              />
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => setShowPassword(!showPassword)}
+              style={styles.toggle}
+            >
+              <Text style={styles.link}>
+                {showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+              </Text>
+            </Pressable>
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            ) : null}
+            {notice ? (
+              <Text accessibilityRole="alert" style={styles.notice}>
+                {notice}
+              </Text>
+            ) : null}
+            <PrimaryAction
+              label={registering ? 'Đăng ký' : 'Đăng nhập'}
+              busy={busy}
+              onPress={submit}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                registering ? 'Quay lại đăng nhập' : 'Đăng ký ngay'
+              }
+              disabled={busy}
+              style={styles.secondary}
+              onPress={() => changeMode(!registering)}
+            >
+              <Text style={styles.link}>
+                {registering ? 'Quay lại đăng nhập' : 'Đăng ký ngay'}
+              </Text>
+            </Pressable>
+          </>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.paper },
+  content: {
+    paddingHorizontal: 24,
+    paddingTop: 30,
+    paddingBottom: 30,
+    flexGrow: 1,
+  },
+  brand: {
+    color: colors.green,
+    fontSize: 24,
+    fontWeight: '800',
+    marginBottom: 28,
+  },
+  intro: {
+    backgroundColor: colors.soft,
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 28,
+  },
+  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', color: colors.ink },
+  description: {
+    color: colors.muted,
+    fontSize: 15,
+    marginTop: 8,
+    lineHeight: 22,
+  },
+  field: { marginBottom: 16 },
+  label: {
+    color: colors.ink,
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  input: {
+    minHeight: 52,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    color: colors.ink,
+    backgroundColor: colors.white,
+    paddingHorizontal: 15,
+    fontSize: 16,
+  },
+  toggle: {
+    alignSelf: 'flex-end',
+    paddingVertical: 12,
+    marginTop: -6,
+    marginBottom: 4,
+  },
+  link: { color: colors.green, fontWeight: '700', fontSize: 14 },
+  action: {
+    minHeight: 54,
+    borderRadius: 14,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  disabled: { opacity: 0.7 },
+  actionText: { color: colors.white, fontSize: 16, fontWeight: '700' },
+  secondary: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    marginTop: 10,
+  },
+  error: { color: colors.error, marginBottom: 12, fontSize: 14 },
+  notice: { color: colors.green, marginBottom: 12, fontSize: 14 },
+  profile: {
+    padding: 20,
+    marginVertical: 24,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+  },
+  name: { color: colors.ink, fontSize: 20, fontWeight: '700' },
+});
