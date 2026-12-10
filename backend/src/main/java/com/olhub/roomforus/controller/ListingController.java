@@ -30,38 +30,41 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/listings")
 public class ListingController {
 
-    private final ListingService listingService;
-    private final MessageService messageService;
+        private final ListingService listingService;
+        private final MessageService messageService;
 
-    @GetMapping
-    public ResponseGeneral<List<ListingResponse>> findListings(
-            @RequestParam(required = false) String area,
-            @RequestParam(required = false) @DecimalMin("0.0") BigDecimal minPrice,
-            @RequestParam(required = false) @DecimalMin("0.0") BigDecimal maxPrice,
-            @RequestParam(required = false) @Min(1) Integer occupants,
-            @RequestParam(required = false) Boolean petsAllowed) {
-        log.info("(findListings) param: area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
-                area, minPrice, maxPrice, occupants, petsAllowed);
-        List<ListingResponse> listings = listingService.findPublishedListings(
-                area, minPrice, maxPrice, occupants, petsAllowed);
-        return new ResponseGeneral<>("SUCCESS", messageService.getMessage(
-                MessageKeyConstant.LISTING_LIST_SUCCESS, currentLocale()), listings);
-    }
+        @GetMapping
+        public ResponseGeneral<List<ListingResponse>> findListings(
+                        @RequestParam(required = false) String area,
+                        @RequestParam(required = false) @DecimalMin("0.0") BigDecimal minPrice,
+                        @RequestParam(required = false) @DecimalMin("0.0") BigDecimal maxPrice,
+                        @RequestParam(required = false) @Min(1) Integer occupants,
+                        @RequestParam(required = false) Boolean petsAllowed) {
+                log.info("(findListings) param: area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
+                                area, minPrice, maxPrice, occupants, petsAllowed);
+                List<ListingResponse> listings = listingService.findPublishedListings(
+                                area, minPrice, maxPrice, occupants, petsAllowed);
+                return new ResponseGeneral<>("SUCCESS", messageService.getMessage(
+                                MessageKeyConstant.LISTING_LIST_SUCCESS, currentLocale()), listings);
+        }
 
-    @GetMapping("/{id}")
-    public ResponseEntity<ResponseGeneral<ListingResponse>> findListing(@PathVariable UUID id) {
-        log.info("(findListing) param: {}", id);
-        return listingService.findPublishedListing(id)
-                .map(listing -> ResponseEntity.ok(new ResponseGeneral<>(
-                        "SUCCESS", messageService.getMessage(
-                                MessageKeyConstant.LISTING_DETAIL_SUCCESS, currentLocale()), listing)))
-                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ResponseGeneral<>(
-                        "LISTING_NOT_FOUND",
-                        messageService.getMessage(MessageKeyConstant.LISTING_NOT_FOUND, currentLocale()),
-                        null)));
-    }
+        @GetMapping("/{id}")
+        public ResponseEntity<ResponseGeneral<ListingResponse>> findListing(@PathVariable UUID id) {
+                log.info("(findListing) param: {}", id);
+                return listingService.findPublishedListing(id)
+                                .map(listing -> ResponseEntity.ok(new ResponseGeneral<>(
+                                                "SUCCESS", messageService.getMessage(
+                                                                MessageKeyConstant.LISTING_DETAIL_SUCCESS,
+                                                                currentLocale()),
+                                                listing)))
+                                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ResponseGeneral<>(
+                                                "LISTING_NOT_FOUND",
+                                                messageService.getMessage(MessageKeyConstant.LISTING_NOT_FOUND,
+                                                                currentLocale()),
+                                                null)));
+        }
 
-    private Locale currentLocale() {
-        return LocaleContextHolder.getLocale();
-    }
+        private Locale currentLocale() {
+                return LocaleContextHolder.getLocale();
+        }
 }
