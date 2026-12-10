@@ -3,6 +3,13 @@ package com.olhub.roomforus.constant;
 public final class MessageKeyConstant {
 
     public static final String AUTH_UNAUTHORIZED = "auth.unauthorized";
+    public static final String VALIDATION_ERROR = "auth.validation";
+    public static final String PASSWORD_LENGTH = "auth.password-length";
+    public static final String EMAIL_ALREADY_EXISTS = "auth.email-exists";
+    public static final String INVALID_CREDENTIALS = "auth.invalid-credentials";
+    public static final String REGISTERED = "auth.registered";
+    public static final String SIGNED_IN = "auth.signed-in";
+    public static final String PROFILE_LOADED = "auth.profile-loaded";
 
     private MessageKeyConstant() {
     }

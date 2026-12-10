@@ -1,0 +1,95 @@
+package com.olhub.roomforus.service.auth.impl;
+
+import com.olhub.roomforus.dto.enums.ErrorCode;
+import com.olhub.roomforus.dto.request.LoginRequest;
+import com.olhub.roomforus.dto.request.RegisterRequest;
+import com.olhub.roomforus.dto.response.LoginResponse;
+import com.olhub.roomforus.dto.response.UserResponse;
+import com.olhub.roomforus.entity.User;
+import com.olhub.roomforus.exception.auth.AuthException;
+import com.olhub.roomforus.exception.business.BusinessException;
+import com.olhub.roomforus.repository.UserRepository;
+import com.olhub.roomforus.security.JwtService;
+import com.olhub.roomforus.service.auth.AuthService;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuthServiceImpl implements AuthService {
+
+    private static final String DUMMY_HASH = new BCryptPasswordEncoder().encode("missing-account");
+
+    private final UserRepository users;
+    private final PasswordEncoder passwords;
+    private final JwtService tokens;
+
+    @Override
+    @Transactional
+    public UserResponse register(RegisterRequest request) {
+        log.info("(register)");
+        if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new BusinessException(ErrorCode.PASSWORD_LENGTH);
+        }
+        String email = normalizeEmail(request.email());
+        if (users.existsByEmail(email)) {
+            throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS);
+        }
+
+        User user = new User();
+        user.setFullName(request.fullName());
+        user.setEmail(email);
+        user.setPasswordHash(passwords.encode(request.password()));
+
+        try {
+            return toResponse(users.saveAndFlush(user));
+        } catch (DataIntegrityViolationException exception) {
+            if (exception.getCause() instanceof ConstraintViolationException constraint
+                    && "users_email_key".equals(constraint.getConstraintName())) {
+                throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS);
+            }
+            throw exception;
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public LoginResponse login(LoginRequest request) {
+        log.info("(login)");
+        if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new AuthException(ErrorCode.INVALID_CREDENTIALS);
+        }
+        User user = users.findByEmail(normalizeEmail(request.email())).orElse(null);
+        String hash = user == null ? DUMMY_HASH : user.getPasswordHash();
+        if (!passwords.matches(request.password(), hash) || user == null) {
+            throw new AuthException(ErrorCode.INVALID_CREDENTIALS);
+        }
+        return new LoginResponse(tokens.issueToken(user.getId()), "Bearer", tokens.expiresInSeconds(), toResponse(user));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserResponse currentUser(UUID id) {
+        log.info("(currentUser) id: {}", id);
+        return users.findById(id).map(this::toResponse)
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+    }
+
+    private String normalizeEmail(String email) {
+        return email.toLowerCase(Locale.ROOT);
+    }
+
+    private UserResponse toResponse(User user) {
+        return new UserResponse(user.getId(), user.getFullName(), user.getEmail());
+    }
+}
