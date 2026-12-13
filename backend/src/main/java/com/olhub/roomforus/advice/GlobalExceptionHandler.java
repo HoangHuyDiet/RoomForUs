@@ -4,6 +4,7 @@ import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.response.ResponseGeneral;
 import com.olhub.roomforus.exception.BaseException;
 import com.olhub.roomforus.service.message.MessageService;
+import jakarta.validation.ConstraintViolationException;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -27,7 +28,8 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-            MethodArgumentTypeMismatchException.class, MissingServletRequestPartException.class})
+            MethodArgumentTypeMismatchException.class, MissingServletRequestPartException.class,
+            ConstraintViolationException.class})
     public ResponseEntity<ResponseGeneral<Void>> handleInvalidRequest(Locale locale) {
         return response(ErrorCode.VALIDATION_ERROR, locale);
     }

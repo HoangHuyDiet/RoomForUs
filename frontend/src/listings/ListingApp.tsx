@@ -1,0 +1,713 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import AuthScreen from '../auth/AuthScreen';
+import { publicListingApi } from './publicApi';
+import { SAMPLE_LISTINGS } from './sampleListings';
+import {
+  EMPTY_FILTERS,
+  filterListings,
+  formatPriceInput,
+  type Listing,
+  type ListingFilters,
+} from './types';
+
+const colors = {
+  ink: '#173B32',
+  green: '#13745A',
+  greenDark: '#0D644D',
+  greenSoft: '#E9F4ED',
+  paper: '#F6F8F5',
+  white: '#FFFFFF',
+  muted: '#75867F',
+  line: '#E0E8E2',
+  subtle: '#F0F4F0',
+  warning: '#9A6820',
+};
+
+type Screen = 'list' | 'filters' | 'detail' | 'account';
+type DataSource = 'loading' | 'api' | 'sample';
+
+function money(value: number) {
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000;
+    return `${Number.isInteger(millions) ? millions.toFixed(0) : millions.toFixed(1).replace('.', ',')} triệu`;
+  }
+  return `${value.toLocaleString('vi-VN')} đ`;
+}
+
+function ActionButton({
+  label,
+  onPress,
+  secondary = false,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  secondary?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.action,
+        secondary && styles.actionSecondary,
+        disabled && styles.disabled,
+        pressed && !disabled && styles.pressed,
+      ]}
+    >
+      <Text style={[styles.actionText, secondary && styles.actionSecondaryText]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function RoomImage({ uri, style }: { uri?: string; style: object }) {
+  const [failed, setFailed] = useState(false);
+  if (!uri || failed) {
+    return (
+      <View style={[style, styles.imageFallback]}>
+        <Text style={styles.fallbackMark}>RF</Text>
+        <Text style={styles.fallbackText}>Chưa có ảnh phòng</Text>
+      </View>
+    );
+  }
+  return <Image source={{ uri }} style={style} onError={() => setFailed(true)} resizeMode="cover" />;
+}
+
+function RoomCard({ listing, onPress }: { listing: Listing; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Mở chi tiết ${listing.title}, giá ${money(listing.monthlyRent)}`}
+      onPress={onPress}
+      style={({ pressed }) => [styles.roomCard, pressed && styles.pressed]}
+    >
+      <View style={styles.cardPhotoWrap}>
+        <RoomImage uri={listing.photoUrls[0]} style={styles.cardPhoto} />
+        <View style={styles.photoBadge}><Text style={styles.photoBadgeText}>Còn phòng</Text></View>
+      </View>
+      <View style={styles.cardBody}>
+        <View style={styles.priceRow}>
+          <Text style={styles.cardPrice}>{money(listing.monthlyRent)}</Text>
+          <Text style={styles.perMonth}>/ tháng</Text>
+        </View>
+        <Text numberOfLines={1} style={styles.cardTitle}>{listing.title}</Text>
+        <Text numberOfLines={1} style={styles.addressLine}>{listing.wardCommune}</Text>
+        <View style={styles.metaRow}>
+          <Text style={styles.metaText}>{listing.areaM2} m²</Text>
+          <Text style={styles.metaDot}>•</Text>
+          <Text style={styles.metaText}>Tối đa {listing.maxOccupants} người</Text>
+          <Text style={styles.metaDot}>•</Text>
+          <Text style={styles.metaText}>{listing.petsAllowed ? 'Cho nuôi thú cưng' : 'Không thú cưng'}</Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function Choice({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.choice, selected && styles.choiceSelected, pressed && styles.pressed]}
+    >
+      <Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function PriceField({
+  label,
+  value,
+  onChangeText,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+}) {
+  return (
+    <View style={styles.priceFieldWrap}>
+      <Text style={styles.fieldCaption}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label === 'Từ' ? 'Giá tối thiểu' : 'Giá tối đa'}
+        keyboardType="number-pad"
+        placeholder="Không giới hạn"
+        placeholderTextColor={colors.muted}
+        value={value}
+        onChangeText={text => onChangeText(formatPriceInput(text))}
+        style={styles.priceInput}
+      />
+    </View>
+  );
+}
+
+function ListingAppContent() {
+  const insets = useSafeAreaInsets();
+  const [screen, setScreen] = useState<Screen>('list');
+  const [filters, setFilters] = useState<ListingFilters>(EMPTY_FILTERS);
+  const [draft, setDraft] = useState<ListingFilters>(EMPTY_FILTERS);
+  const [searchText, setSearchText] = useState('');
+  const [listings, setListings] = useState<Listing[]>([]);
+  const [dataSource, setDataSource] = useState<DataSource>('loading');
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
+  const [detailImageIndex, setDetailImageIndex] = useState(0);
+
+  const loadListings = useCallback(async (nextFilters: ListingFilters) => {
+    setLoading(true);
+    setErrorMessage('');
+    try {
+      const result = await publicListingApi.list(nextFilters);
+      setListings(Array.isArray(result) ? result : []);
+      setDataSource('api');
+    } catch (error) {
+      const localResults = filterListings(SAMPLE_LISTINGS, nextFilters);
+      setListings(localResults);
+      setDataSource('sample');
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Không kết nối được máy chủ. Đang dùng dữ liệu mẫu.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadListings(EMPTY_FILTERS);
+  }, [loadListings]);
+
+  const currentFilters = useMemo(() => {
+    const active: string[] = [];
+    if (filters.area.trim()) active.push(filters.area.trim());
+    if (filters.minPrice) active.push(`Từ ${money(Number(filters.minPrice.replace(/\D/g, '')))}`);
+    if (filters.maxPrice) active.push(`Đến ${money(Number(filters.maxPrice.replace(/\D/g, '')))}`);
+    if (filters.occupants !== null) active.push(`${filters.occupants}+ người`);
+    if (filters.petsAllowed !== null) active.push(filters.petsAllowed ? 'Cho phép thú cưng' : 'Không thú cưng');
+    return active;
+  }, [filters]);
+
+  function openFilters() {
+    setDraft({ ...filters, area: searchText || filters.area });
+    setScreen('filters');
+  }
+
+  async function applyFilters(nextFilters: ListingFilters) {
+    const cleaned = { ...nextFilters, area: nextFilters.area.trim() };
+    setFilters(cleaned);
+    setSearchText(cleaned.area);
+    await loadListings(cleaned);
+    setScreen('list');
+  }
+
+  async function openDetail(listing: Listing) {
+    setSelectedListing(listing);
+    setDetailImageIndex(0);
+    setScreen('detail');
+    if (dataSource === 'api') {
+      try {
+        setLoading(true);
+        const detail = await publicListingApi.detail(listing.id);
+        setSelectedListing(detail);
+      } catch {
+        setErrorMessage('Không tải được thông tin chi tiết mới nhất. Đang hiển thị dữ liệu trong danh sách.');
+      } finally {
+        setLoading(false);
+      }
+    }
+  }
+
+  const filteredSamples = dataSource === 'sample';
+  const showBottomBar = screen === 'list' || screen === 'account';
+
+  return (
+    <View style={styles.app}>
+      <StatusBar barStyle="dark-content" />
+      {screen === 'list' ? (
+        <>
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={[styles.listContent, { paddingTop: Math.max(insets.top, 10) + 8 }]}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.locationTop}>
+              <View>
+                <Text style={styles.eyebrow}>BẠN MUỐN Ở ĐÂU?</Text>
+                <Text style={styles.locationText}>⌖  TP. Hồ Chí Minh</Text>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Mở bộ lọc tìm phòng" onPress={openFilters} style={styles.roundButton}>
+                <Text style={styles.roundButtonGlyph}>☷</Text>
+              </Pressable>
+            </View>
+
+            <Text accessibilityRole="header" style={styles.heroTitle}>Một căn phòng,{ '\n' }một khởi đầu mới.</Text>
+            <Text style={styles.heroSub}>Tìm nơi ở phù hợp với bạn và túi tiền.</Text>
+
+            <View style={styles.searchRow}>
+              <Text style={styles.searchGlyph}>⌕</Text>
+              <TextInput
+                accessibilityLabel="Tìm khu vực, trường học"
+                placeholder="Khu vực, trường học..."
+                placeholderTextColor={colors.muted}
+                value={searchText}
+                onChangeText={setSearchText}
+            onSubmitEditing={() => applyFilters({ ...filters, area: searchText })}
+                returnKeyType="search"
+                style={styles.searchInput}
+              />
+              <Pressable accessibilityRole="button" accessibilityLabel="Mở bộ lọc" onPress={openFilters} style={styles.filterButton}>
+                <Text style={styles.filterButtonGlyph}>☷</Text>
+              </Pressable>
+            </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickChips}>
+              <Choice
+                label="Tất cả"
+                selected={!filters.area && !filters.minPrice && !filters.maxPrice && filters.occupants === null && filters.petsAllowed === null}
+                onPress={() => applyFilters(EMPTY_FILTERS)}
+              />
+              <Choice label="Dưới 3 triệu" selected={filters.maxPrice === '3000000'} onPress={() => applyFilters({ ...EMPTY_FILTERS, maxPrice: '3000000' })} />
+              <Choice label="Cho nuôi thú cưng" selected={filters.petsAllowed === true} onPress={() => applyFilters({ ...EMPTY_FILTERS, petsAllowed: true })} />
+            </ScrollView>
+
+            <View style={styles.sectionHeading}>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>Phòng dành cho bạn</Text>
+              <Text style={styles.resultCount}>{loading ? 'Đang tải...' : `${listings.length} phòng`}</Text>
+            </View>
+            {currentFilters.length > 0 && (
+              <View style={styles.activeFilters}>
+                <Text numberOfLines={2} style={styles.activeFilterText}>Đang lọc: {currentFilters.join(' · ')}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Xóa bộ lọc" onPress={() => applyFilters(EMPTY_FILTERS)}>
+                  <Text style={styles.clearText}>Xóa</Text>
+                </Pressable>
+              </View>
+            )}
+            {filteredSamples && (
+              <View style={styles.sampleNotice}>
+                <Text style={styles.sampleNoticeText}>Đang xem JSON mẫu · Kết nối backend để tải tin thật</Text>
+                {errorMessage ? <Text style={styles.sampleErrorText}>{errorMessage}</Text> : null}
+                <Pressable accessibilityRole="button" onPress={() => loadListings(filters)}>
+                  <Text style={styles.sampleRetry}>Thử kết nối lại</Text>
+                </Pressable>
+              </View>
+            )}
+            {!loading && !listings.length && (dataSource === 'api' || dataSource === 'sample') ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyTitle}>Chưa có phòng phù hợp</Text>
+                <Text style={styles.emptyText}>Thử đổi bộ lọc hoặc quay lại xem tất cả phòng.</Text>
+                <ActionButton label="Xóa bộ lọc" secondary onPress={() => applyFilters(EMPTY_FILTERS)} />
+              </View>
+            ) : null}
+            {listings.map(listing => (
+              <RoomCard key={listing.id} listing={listing} onPress={() => openDetail(listing)} />
+            ))}
+            {loading && !listings.length && (
+              <View style={styles.loadingBox}><ActivityIndicator color={colors.green} /><Text style={styles.emptyText}>Đang tải danh sách phòng...</Text></View>
+            )}
+            <View style={styles.listEndSpace} />
+          </ScrollView>
+          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
+        </>
+      ) : null}
+
+      {screen === 'filters' ? (
+        <FilterScreen
+          filters={draft}
+          onChange={setDraft}
+          loading={loading}
+          onBack={() => setScreen('list')}
+          onApply={() => applyFilters(draft)}
+          onReset={() => setDraft(EMPTY_FILTERS)}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+        />
+      ) : null}
+
+      {screen === 'detail' && selectedListing ? (
+        <DetailScreen
+          listing={selectedListing}
+          imageIndex={detailImageIndex}
+          onImageIndex={setDetailImageIndex}
+          onBack={() => { setErrorMessage(''); setScreen('list'); }}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          loading={loading}
+        />
+      ) : null}
+
+      {screen === 'account' ? (
+        <>
+          <View style={[styles.accountHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
+            <Text style={styles.brand}>RoomForUs</Text>
+          </View>
+          <View style={styles.flex}><AuthScreen /></View>
+          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+function FilterScreen({
+  filters,
+  onChange,
+  loading,
+  onBack,
+  onApply,
+  onReset,
+  topInset,
+  bottomInset,
+}: {
+  filters: ListingFilters;
+  onChange: (filters: ListingFilters) => void;
+  loading: boolean;
+  onBack: () => void;
+  onApply: () => void;
+  onReset: () => void;
+  topInset: number;
+  bottomInset: number;
+}) {
+  function update(patch: Partial<ListingFilters>) {
+    onChange({ ...filters, ...patch });
+  }
+
+  return (
+    <View style={styles.flex}>
+      <ScrollView contentContainerStyle={[styles.filterContent, { paddingTop: Math.max(topInset, 10) + 4, paddingBottom: 112 + bottomInset }]} keyboardShouldPersistTaps="handled">
+        <View style={styles.subHeader}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách" onPress={onBack} style={styles.backButton}><Text style={styles.backGlyph}>‹</Text></Pressable>
+          <Text style={styles.subHeaderTitle}>Bộ lọc tìm phòng</Text>
+          <View style={styles.backButton} />
+        </View>
+        <Text accessibilityRole="header" style={styles.filterHero}>Thu hẹp tìm kiếm,{ '\n' }tìm đúng nơi mình cần.</Text>
+        <Text style={styles.filterIntro}>Chọn những điều quan trọng với bạn.</Text>
+
+        <Text style={styles.formSection}>Khu vực</Text>
+        <Text style={styles.fieldCaption}>Tỉnh / Thành phố, quận / huyện, phường / xã</Text>
+        <View style={styles.locationInputWrap}>
+          <Text style={styles.locationInputGlyph}>⌖</Text>
+          <TextInput
+            accessibilityLabel="Khu vực tìm phòng"
+            placeholder="Ví dụ: TP. Thủ Đức"
+            placeholderTextColor={colors.muted}
+            value={filters.area}
+            onChangeText={area => update({ area })}
+            style={styles.locationInput}
+          />
+        </View>
+        <Text style={styles.helperText}>Có thể nhập thành phố, quận, phường hoặc tên đường.</Text>
+
+        <Text style={styles.formSection}>Ngân sách mỗi tháng</Text>
+        <View style={styles.priceFields}>
+          <PriceField label="Từ" value={filters.minPrice} onChangeText={minPrice => update({ minPrice })} />
+          <PriceField label="Đến" value={filters.maxPrice} onChangeText={maxPrice => update({ maxPrice })} />
+        </View>
+        <Text style={styles.helperText}>Giá thuê tính theo đồng Việt Nam.</Text>
+
+        <Text style={styles.formSection}>Số người ở</Text>
+        <View style={styles.optionsRow}>
+          <Choice label="Bất kỳ" selected={filters.occupants === null} onPress={() => update({ occupants: null })} />
+          <Choice label="1 người" selected={filters.occupants === 1} onPress={() => update({ occupants: 1 })} />
+          <Choice label="2 người" selected={filters.occupants === 2} onPress={() => update({ occupants: 2 })} />
+          <Choice label="3 người" selected={filters.occupants === 3} onPress={() => update({ occupants: 3 })} />
+          <Choice label="4+" selected={filters.occupants === 4} onPress={() => update({ occupants: 4 })} />
+        </View>
+
+        <Text style={styles.formSection}>Thú cưng</Text>
+        <View style={styles.optionsRow}>
+          <Choice label="Không yêu cầu" selected={filters.petsAllowed === null} onPress={() => update({ petsAllowed: null })} />
+          <Choice label="Cho phép nuôi" selected={filters.petsAllowed === true} onPress={() => update({ petsAllowed: true })} />
+          <Choice label="Không cho nuôi" selected={filters.petsAllowed === false} onPress={() => update({ petsAllowed: false })} />
+        </View>
+
+        <View style={styles.tipBox}>
+          <Text style={styles.tipMark}>✓</Text>
+          <Text style={styles.tipText}>Kết quả chỉ gồm phòng đã được đăng công khai.</Text>
+        </View>
+      </ScrollView>
+      <View style={[styles.filterFooter, { paddingBottom: Math.max(bottomInset, 12) }]}>
+        <ActionButton label="Đặt lại" secondary onPress={onReset} />
+        <View style={styles.footerSpacer} />
+          <ActionButton label={loading ? 'Đang tìm...' : 'Áp dụng bộ lọc'} onPress={onApply} disabled={loading} />
+      </View>
+    </View>
+  );
+}
+
+function DetailScreen({
+  listing,
+  imageIndex,
+  onImageIndex,
+  onBack,
+  topInset,
+  bottomInset,
+  loading,
+}: {
+  listing: Listing;
+  imageIndex: number;
+  onImageIndex: (index: number) => void;
+  onBack: () => void;
+  topInset: number;
+  bottomInset: number;
+  loading: boolean;
+}) {
+  const photos = listing.photoUrls || [];
+  const currentPhoto = photos[imageIndex];
+
+  function moveImage(delta: number) {
+    if (photos.length > 1) onImageIndex((imageIndex + delta + photos.length) % photos.length);
+  }
+
+  return (
+    <View style={styles.flex}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 100 + bottomInset }}>
+        <View style={[styles.detailHeader, { paddingTop: Math.max(topInset, 8) + 4 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách phòng" onPress={onBack} style={styles.detailBack}>
+            <Text style={styles.backGlyph}>‹</Text><Text style={styles.detailHeaderText}>Chi tiết phòng</Text>
+          </Pressable>
+          {loading && <ActivityIndicator color={colors.green} />}
+        </View>
+
+        <View style={styles.galleryWrap}>
+          <RoomImage uri={currentPhoto} style={styles.galleryImage} />
+          {photos.length > 1 && (
+            <>
+              <Pressable accessibilityRole="button" accessibilityLabel="Ảnh trước" onPress={() => moveImage(-1)} style={[styles.galleryArrow, styles.galleryArrowLeft]}><Text style={styles.galleryArrowText}>‹</Text></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Ảnh tiếp theo" onPress={() => moveImage(1)} style={[styles.galleryArrow, styles.galleryArrowRight]}><Text style={styles.galleryArrowText}>›</Text></Pressable>
+            </>
+          )}
+          <View style={styles.photoCount}><Text style={styles.photoCountText}>{photos.length ? imageIndex + 1 : 0} / {photos.length}</Text></View>
+        </View>
+
+        <View style={styles.detailContent}>
+          <View style={styles.tagsRow}>
+            <Text style={styles.tag}>Còn phòng</Text>
+            {listing.furnished && <Text style={styles.tag}>Đầy đủ nội thất</Text>}
+            {listing.petsAllowed && <Text style={styles.tag}>Cho nuôi thú cưng</Text>}
+          </View>
+          <Text accessibilityRole="header" style={styles.detailTitle}>{listing.title}</Text>
+          <Text style={styles.detailAddress}>⌖  {listing.streetAddress}, {listing.wardCommune}</Text>
+          <View style={styles.detailPriceRow}>
+            <Text style={styles.detailPrice}>{money(listing.monthlyRent)}</Text>
+            <Text style={styles.perMonth}>đồng / tháng</Text>
+          </View>
+
+          <View style={styles.statsCard}>
+            <Stat value={`${listing.areaM2} m²`} label="Diện tích" />
+            <View style={styles.statDivider} />
+            <Stat value={`${listing.maxOccupants} người`} label="Số người ở" />
+            <View style={styles.statDivider} />
+            <Stat value={listing.furnished ? 'Đầy đủ' : 'Cơ bản'} label="Nội thất" />
+          </View>
+
+          <DetailSection title="Một nơi để gọi là nhà">
+            <Text style={styles.bodyText}>{listing.description || 'Chủ nhà chưa thêm mô tả cho phòng này.'}</Text>
+          </DetailSection>
+          <DetailSection title="Thông tin & tiện ích">
+            <View style={styles.tagsRow}>
+              <Text style={styles.tagSoft}>{listing.furnished ? 'Đầy đủ nội thất' : 'Nội thất cơ bản'}</Text>
+              <Text style={styles.tagSoft}>{listing.petsAllowed ? 'Cho phép thú cưng' : 'Không nhận thú cưng'}</Text>
+              <Text style={styles.tagSoft}>{listing.areaM2} m²</Text>
+            </View>
+          </DetailSection>
+          <View style={styles.tipBox}>
+            <Text style={styles.tipMark}>✓</Text>
+            <Text style={styles.tipText}>Tin đăng công khai đã được chủ nhà đăng lên RoomForUs.</Text>
+          </View>
+        </View>
+      </ScrollView>
+      <View style={[styles.detailFooter, { paddingBottom: Math.max(bottomInset, 12) }]}>
+        <ActionButton label="‹  Quay lại danh sách" secondary onPress={onBack} />
+      </View>
+    </View>
+  );
+}
+
+function Stat({ value, label }: { value: string; label: string }) {
+  return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
+}
+
+function DetailSection({ children, title }: { children: React.ReactNode; title: string }) {
+  return (
+    <View style={styles.detailSection}>
+      <Text style={styles.detailSectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function BottomBar({
+  active,
+  onSearch,
+  onAccount,
+  bottomInset,
+}: {
+  active: 'search' | 'account';
+  onSearch: () => void;
+  onAccount: () => void;
+  bottomInset: number;
+}) {
+  return (
+    <View style={[styles.bottomBar, { paddingBottom: Math.max(bottomInset, 6) }]}>
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'search' }} onPress={onSearch} style={styles.tabButton}>
+        <Text style={[styles.tabGlyph, active === 'search' && styles.tabActive]}>⌕</Text>
+        <Text style={[styles.tabLabel, active === 'search' && styles.tabActive]}>Tìm phòng</Text>
+      </Pressable>
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'account' }} onPress={onAccount} style={styles.tabButton}>
+        <Text style={[styles.tabGlyph, active === 'account' && styles.tabActive]}>◯</Text>
+        <Text style={[styles.tabLabel, active === 'account' && styles.tabActive]}>Tài khoản</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export default function ListingApp() {
+  return (
+    <SafeAreaProvider>
+      <ListingAppContent />
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  app: { flex: 1, backgroundColor: colors.paper },
+  flex: { flex: 1 },
+  listContent: { paddingHorizontal: 16, paddingBottom: 12 },
+  locationTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 22 },
+  eyebrow: { color: colors.muted, fontSize: 10, fontWeight: '700', letterSpacing: 0.7 },
+  locationText: { color: colors.ink, fontSize: 14, fontWeight: '700', marginTop: 4 },
+  roundButton: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.line },
+  roundButtonGlyph: { color: colors.green, fontSize: 21 },
+  heroTitle: { color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.4 },
+  heroSub: { color: colors.muted, fontSize: 13, marginTop: 7, marginBottom: 17 },
+  searchRow: { minHeight: 52, borderWidth: 1, borderColor: colors.line, borderRadius: 15, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 5 },
+  searchGlyph: { color: colors.muted, fontSize: 27, marginRight: 5, lineHeight: 32 },
+  searchInput: { flex: 1, color: colors.ink, fontSize: 14, paddingVertical: 10 },
+  filterButton: { width: 42, height: 42, borderRadius: 12, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' },
+  filterButtonGlyph: { color: colors.white, fontSize: 20 },
+  quickChips: { gap: 8, paddingTop: 12, paddingBottom: 20 },
+  choice: { minHeight: 40, paddingHorizontal: 13, borderRadius: 11, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, justifyContent: 'center', alignItems: 'center' },
+  choiceSelected: { backgroundColor: colors.green, borderColor: colors.green },
+  choiceText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  choiceTextSelected: { color: colors.white },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  sectionTitle: { color: colors.ink, fontSize: 17, fontWeight: '800' },
+  resultCount: { color: colors.muted, fontSize: 12 },
+  activeFilters: { borderRadius: 11, backgroundColor: colors.greenSoft, paddingVertical: 9, paddingHorizontal: 11, marginBottom: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  activeFilterText: { flex: 1, color: colors.greenDark, fontSize: 12 },
+  clearText: { color: colors.greenDark, fontWeight: '700', fontSize: 12 },
+  sampleNotice: { marginBottom: 10, padding: 9, borderRadius: 10, backgroundColor: '#FFF5E6' },
+  sampleNoticeText: { color: colors.warning, fontSize: 11, textAlign: 'center', fontWeight: '600' },
+  sampleErrorText: { color: colors.muted, textAlign: 'center', fontSize: 10, marginTop: 3 },
+  sampleRetry: { color: colors.greenDark, textAlign: 'center', fontSize: 11, fontWeight: '800', marginTop: 6 },
+  listEndSpace: { height: 18 },
+  roomCard: { backgroundColor: colors.white, borderRadius: 17, overflow: 'hidden', borderWidth: 1, borderColor: colors.line, marginBottom: 13 },
+  cardPhotoWrap: { height: 174, backgroundColor: colors.subtle },
+  cardPhoto: { width: '100%', height: '100%' },
+  photoBadge: { position: 'absolute', top: 10, left: 10, backgroundColor: colors.white, borderRadius: 7, paddingHorizontal: 8, paddingVertical: 5 },
+  photoBadgeText: { color: colors.green, fontSize: 10, fontWeight: '700' },
+  cardBody: { paddingHorizontal: 13, paddingTop: 11, paddingBottom: 12 },
+  priceRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  cardPrice: { color: colors.green, fontSize: 19, fontWeight: '800' },
+  perMonth: { color: colors.muted, fontSize: 11 },
+  cardTitle: { color: colors.ink, fontSize: 14, fontWeight: '700', marginTop: 3 },
+  addressLine: { color: colors.muted, fontSize: 11, marginTop: 6 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 },
+  metaText: { color: colors.muted, fontSize: 10 },
+  metaDot: { color: '#AAB8B0', fontSize: 10 },
+  imageFallback: { backgroundColor: '#E7EEE8', alignItems: 'center', justifyContent: 'center' },
+  fallbackMark: { color: colors.green, fontSize: 23, fontWeight: '800', letterSpacing: 2 },
+  fallbackText: { color: colors.muted, fontSize: 12, marginTop: 4 },
+  emptyState: { padding: 22, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, alignItems: 'center', gap: 10, marginTop: 6 },
+  emptyTitle: { color: colors.ink, fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  emptyText: { color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  loadingBox: { minHeight: 120, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  action: { minHeight: 48, minWidth: 128, paddingHorizontal: 16, borderRadius: 12, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' },
+  actionText: { color: colors.white, fontSize: 14, fontWeight: '700' },
+  actionSecondary: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
+  actionSecondaryText: { color: colors.green },
+  disabled: { opacity: 0.55 },
+  pressed: { opacity: 0.82 },
+  accountHeader: { paddingHorizontal: 20, paddingBottom: 8 },
+  brand: { color: colors.green, fontSize: 21, fontWeight: '800' },
+  bottomBar: { minHeight: 58, flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 7 },
+  tabButton: { flex: 1, minHeight: 48, justifyContent: 'center', alignItems: 'center', gap: 1 },
+  tabGlyph: { color: colors.muted, fontSize: 21, lineHeight: 24 },
+  tabLabel: { color: colors.muted, fontSize: 10, fontWeight: '600' },
+  tabActive: { color: colors.green, fontWeight: '800' },
+  filterContent: { paddingHorizontal: 16 },
+  subHeader: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  backButton: { width: 40, height: 42, alignItems: 'flex-start', justifyContent: 'center' },
+  backGlyph: { color: colors.ink, fontSize: 31, lineHeight: 34 },
+  subHeaderTitle: { color: colors.ink, fontSize: 15, fontWeight: '700' },
+  filterHero: { color: colors.ink, fontSize: 24, lineHeight: 31, fontWeight: '800' },
+  filterIntro: { color: colors.muted, fontSize: 13, marginTop: 7, marginBottom: 23 },
+  formSection: { color: colors.ink, fontSize: 15, fontWeight: '800', marginTop: 18, marginBottom: 10 },
+  fieldCaption: { color: colors.muted, fontSize: 11, marginBottom: 6 },
+  locationInputWrap: { height: 50, borderWidth: 1, borderColor: colors.line, borderRadius: 12, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
+  locationInputGlyph: { color: colors.green, fontSize: 20, marginRight: 8 },
+  locationInput: { flex: 1, color: colors.ink, fontSize: 14, paddingVertical: 8 },
+  helperText: { color: colors.muted, fontSize: 11, marginTop: 7, lineHeight: 16 },
+  priceFields: { flexDirection: 'row', gap: 10 },
+  priceFieldWrap: { flex: 1 },
+  priceInput: { height: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 11, backgroundColor: colors.white, paddingHorizontal: 11, color: colors.ink, fontSize: 14 },
+  optionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  tipBox: { marginTop: 20, padding: 13, backgroundColor: colors.greenSoft, borderRadius: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 9 },
+  tipMark: { color: colors.green, fontSize: 15, fontWeight: '800' },
+  tipText: { flex: 1, color: colors.greenDark, fontSize: 12, lineHeight: 18 },
+  filterFooter: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  footerSpacer: { flex: 1 },
+  detailHeader: { height: 52, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  detailBack: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  detailHeaderText: { color: colors.ink, fontSize: 14, fontWeight: '700' },
+  galleryWrap: { marginHorizontal: 12, height: 238, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.subtle },
+  galleryImage: { width: '100%', height: '100%' },
+  galleryArrow: { position: 'absolute', top: '43%', width: 38, height: 42, borderRadius: 13, backgroundColor: 'rgba(23,59,50,0.68)', alignItems: 'center', justifyContent: 'center' },
+  galleryArrowLeft: { left: 9 },
+  galleryArrowRight: { right: 9 },
+  galleryArrowText: { color: colors.white, fontSize: 29, lineHeight: 32 },
+  photoCount: { position: 'absolute', right: 10, bottom: 10, backgroundColor: 'rgba(23,59,50,0.78)', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5 },
+  photoCountText: { color: colors.white, fontSize: 11, fontWeight: '700' },
+  detailContent: { paddingHorizontal: 16, paddingTop: 14 },
+  tagsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  tag: { color: colors.green, backgroundColor: colors.greenSoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, fontSize: 10, fontWeight: '700', overflow: 'hidden' },
+  detailTitle: { color: colors.ink, fontSize: 21, lineHeight: 27, fontWeight: '800', marginTop: 12 },
+  detailAddress: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 6 },
+  detailPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 10 },
+  detailPrice: { color: colors.green, fontSize: 21, fontWeight: '800' },
+  statsCard: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, borderRadius: 14, paddingVertical: 13, flexDirection: 'row', alignItems: 'center', marginTop: 14 },
+  stat: { flex: 1, alignItems: 'center', gap: 5 },
+  statValue: { color: colors.ink, fontSize: 13, fontWeight: '800' },
+  statLabel: { color: colors.muted, fontSize: 10 },
+  statDivider: { height: 31, width: 1, backgroundColor: colors.line },
+  detailSection: { marginTop: 20 },
+  detailSectionTitle: { color: colors.ink, fontSize: 15, fontWeight: '800', marginBottom: 9 },
+  bodyText: { color: colors.muted, fontSize: 13, lineHeight: 20 },
+  tagSoft: { color: colors.greenDark, backgroundColor: colors.greenSoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, fontSize: 10, overflow: 'hidden' },
+  detailFooter: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 12, paddingTop: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
+});

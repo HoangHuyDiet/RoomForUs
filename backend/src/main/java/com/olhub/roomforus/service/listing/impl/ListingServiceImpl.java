@@ -12,6 +12,7 @@ import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.ListingPhotoRepository;
 import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.service.listing.ListingService;
+import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
@@ -40,6 +41,25 @@ public class ListingServiceImpl implements ListingService {
         var items = page.stream().map(listing -> response(listing,
                 byListing.getOrDefault(listing.getId(), List.of()))).toList();
         return new PageResponse<>(items, page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ListingResponse> searchPublished(
+            String area, BigDecimal minPrice, BigDecimal maxPrice, Integer occupants, Boolean petsAllowed) {
+        String normalizedArea = area == null ? null : area.strip();
+        log.info("(searchPublished) area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
+                normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
+        var matches = listings.searchPublished(normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
+        if (matches.isEmpty()) {
+            return List.of();
+        }
+        var ids = matches.stream().map(Listing::getId).toList();
+        var byListing = photos.findByListingIdInOrderBySortOrderAsc(ids).stream()
+                .collect(Collectors.groupingBy(ListingPhoto::getListingId));
+        return matches.stream()
+                .map(listing -> response(listing, byListing.getOrDefault(listing.getId(), List.of())))
+                .toList();
     }
 
     @Override

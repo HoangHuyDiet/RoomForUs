@@ -9,6 +9,8 @@ import com.olhub.roomforus.entity.User;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.security.JwtService;
 import java.util.UUID;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -73,6 +75,76 @@ class ListingFlowTest {
         http.perform(get(path)).andExpect(status().isNotFound());
         http.perform(get("/api/v1/me/listings").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].status").value("CLOSED"));
+    }
+
+    @Test
+    void publicSearchFiltersPublishedListingsAndReturnsOrderedPhotos() throws Exception {
+        String owner = bearer();
+        String marker = "Thử Đức " + UUID.randomUUID().toString().substring(0, 8);
+        String matching = createAndPublish(owner, "Studio công khai", marker, 3_200_000, 2, false,
+                List.of("https://example.test/first.jpg", "https://example.test/second.jpg"));
+        createAndPublish(owner, "Phòng cho nuôi thú cưng", "Quận 3", 2_800_000, 2, true,
+                List.of("https://example.test/pet.jpg"));
+        String draft = createListing(owner, "Tin nháp không công khai", marker, 3_500_000, 2, false,
+                List.of("https://example.test/draft.jpg"));
+
+        http.perform(get("/api/v1/listings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+
+        http.perform(get("/api/v1/listings")
+                        .param("area", marker)
+                        .param("minPrice", "3000000")
+                        .param("maxPrice", "4000000")
+                        .param("occupants", "2")
+                        .param("petsAllowed", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(matching))
+                .andExpect(jsonPath("$.data[0].photos[0].sortOrder").value(0))
+                .andExpect(jsonPath("$.data[0].photos[0].imageUrl").value("https://example.test/first.jpg"))
+                .andExpect(jsonPath("$.data[0].photos[1].sortOrder").value(1));
+
+        http.perform(get("/api/v1/listings/{id}", matching))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.title").value("Studio công khai"))
+                .andExpect(jsonPath("$.data.photos.length()").value(2));
+        http.perform(get("/api/v1/listings/{id}", draft))
+                .andExpect(status().isNotFound());
+    }
+
+    private String createAndPublish(
+            String owner, String title, String ward, int rent, int occupants, boolean pets, List<String> imageUrls)
+            throws Exception {
+        String id = createListing(owner, title, ward, rent, occupants, pets, imageUrls);
+        http.perform(patch("/api/v1/listings/{id}/status", id).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        return id;
+    }
+
+    private String createListing(
+            String owner, String title, String ward, int rent, int occupants, boolean pets, List<String> imageUrls)
+            throws Exception {
+        var photos = imageUrls.stream().map(url -> Map.of("imageUrl", url)).toList();
+        String input = json.writeValueAsString(Map.ofEntries(
+                Map.entry("title", title),
+                Map.entry("description", "Phòng kiểm thử tìm kiếm công khai"),
+                Map.entry("provinceCity", "TP. Hồ Chí Minh"),
+                Map.entry("wardCommune", ward),
+                Map.entry("streetAddress", "12 đường kiểm thử"),
+                Map.entry("monthlyRent", rent),
+                Map.entry("areaM2", 24.0),
+                Map.entry("maxOccupants", occupants),
+                Map.entry("furnished", true),
+                Map.entry("petsAllowed", pets),
+                Map.entry("photos", photos.stream().map(photo -> Map.of(
+                        "imageUrl", photo.get("imageUrl"), "sortOrder", photos.indexOf(photo))).toList())));
+        var result = http.perform(post("/api/v1/listings").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(result).path("data").path("id").asText();
     }
 
     private String bearer() {
