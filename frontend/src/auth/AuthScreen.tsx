@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -13,6 +13,7 @@ import {
 import type { TextInputProps } from 'react-native';
 import { authApi, AuthApiError } from './api';
 import type { User } from './api';
+import OwnerListingsScreen from '../listings/OwnerListingsScreen';
 
 type Session = { token: string; user: User };
 
@@ -79,6 +80,7 @@ export default function AuthScreen() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const [showListings, setShowListings] = useState(false);
   const inFlight = useRef(false);
 
   function changeMode(next: boolean) {
@@ -165,6 +167,22 @@ export default function AuthScreen() {
     changeMode(false);
   }
 
+  const expireSession = useCallback(() => {
+    setShowListings(false);
+    setSession(null);
+    setError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+  }, []);
+
+  if (session && showListings) {
+    return (
+      <OwnerListingsScreen
+        token={session.token}
+        onBack={() => setShowListings(false)}
+        onExpired={expireSession}
+      />
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -193,6 +211,11 @@ export default function AuthScreen() {
               label="Làm mới hồ sơ"
               busy={busy}
               onPress={refreshProfile}
+            />
+            <PrimaryAction
+              label="Tin của tôi"
+              busy={busy}
+              onPress={() => setShowListings(true)}
             />
             <Pressable
               accessibilityRole="button"

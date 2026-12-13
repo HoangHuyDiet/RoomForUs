@@ -1,7 +1,12 @@
 import React from 'react';
-import { Text, TextInput } from 'react-native';
+import { Image, Text, TextInput } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
+import { launchImageLibrary } from 'react-native-image-picker';
 import AuthScreen from '../src/auth/AuthScreen';
+
+jest.mock('react-native-image-picker', () => ({
+  launchImageLibrary: jest.fn(),
+}));
 
 const fetchMock = jest.fn();
 const originalFetch = globalThis.fetch;
@@ -109,4 +114,108 @@ test('keeps sign-in visible and displays an invalid credentials response', async
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(texts()).toContain('Email hoặc mật khẩu chưa đúng.');
   expect(button('Đăng nhập')).toBeDefined();
+});
+
+test('creates a draft from Tin của tôi and publishes it with the owner token', async () => {
+  const selected = {
+    assets: [
+      { uri: 'file:///room.png', type: 'image/png', fileName: 'room.png' },
+    ],
+  };
+  jest
+    .mocked(launchImageLibrary)
+    .mockResolvedValueOnce(selected)
+    .mockResolvedValueOnce(selected);
+  const imagePath =
+    '/api/v1/listing-images/12345678-1234-4234-8234-123456789abc';
+  const uploadedUrl = 'http://localhost:8080' + imagePath;
+  const draft = {
+    id: 'listing-a',
+    title: 'Phòng sáng',
+    wardCommune: 'Cầu Giấy',
+    provinceCity: 'Hà Nội',
+    monthlyRent: 2200000,
+    photos: [{ imageUrl: uploadedUrl, sortOrder: 0 }],
+    status: 'DRAFT',
+  };
+  fetchMock
+    .mockResolvedValueOnce(response({ accessToken: 'test-token' }))
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(response({ items: [], page: 0, totalPages: 0 }))
+    .mockResolvedValueOnce(
+      response(null, 'Vui lòng đăng nhập để tiếp tục.', 401),
+    )
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(response({ imageUrl: uploadedUrl }, '', 201))
+    .mockResolvedValueOnce(response(draft, '', 201))
+    .mockResolvedValueOnce(response({ items: [draft], page: 0, totalPages: 1 }))
+    .mockResolvedValueOnce(response({ ...draft, status: 'PUBLISHED' }));
+
+  await ReactTestRenderer.act(() => {
+    field('Email').props.onChangeText('anna@example.test');
+    field('Mật khẩu').props.onChangeText('test-password');
+  });
+  await ReactTestRenderer.act(async () => button('Đăng nhập').props.onPress());
+  await ReactTestRenderer.act(async () =>
+    button('Tin của tôi').props.onPress(),
+  );
+  await ReactTestRenderer.act(() => button('＋ Đăng tin mới').props.onPress());
+  await ReactTestRenderer.act(() =>
+    field('Tiêu đề tin').props.onChangeText('Phòng sáng'),
+  );
+  await ReactTestRenderer.act(async () =>
+    button('Chọn ảnh từ bộ sưu tập').props.onPress(),
+  );
+  expect(texts()).toContain(
+    'Máy chủ chưa cho phép thao tác này. Vui lòng thử lại sau.',
+  );
+  expect(field('Tiêu đề tin').props.value).toBe('Phòng sáng');
+  await ReactTestRenderer.act(async () =>
+    button('Chọn ảnh từ bộ sưu tập').props.onPress(),
+  );
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    6,
+    expect.stringMatching(/\/listing-images$/),
+    expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+  );
+  const imageSource = { uri: 'http://127.0.0.1:8080' + imagePath };
+  expect(view.root.findByType(Image).props.source).toEqual(imageSource);
+  await ReactTestRenderer.act(() => {
+    field('Tiêu đề tin').props.onChangeText('Phòng sáng');
+    field('Mô tả phòng').props.onChangeText('Gần bến xe');
+    field('Tỉnh / Thành phố').props.onChangeText('Hà Nội');
+    field('Phường / Xã').props.onChangeText('Cầu Giấy');
+    field('Số nhà và tên đường').props.onChangeText('2 Đường A');
+    field('Giá thuê mỗi tháng (VND)').props.onChangeText('2200000');
+    field('Diện tích (m²)').props.onChangeText('20,5');
+    field('Số người ở tối đa').props.onChangeText('2');
+  });
+  await ReactTestRenderer.act(async () =>
+    button('Lưu bản nháp').props.onPress(),
+  );
+  expect(texts()).toContain('Bản nháp');
+  expect(JSON.parse(fetchMock.mock.calls[6][1].body)).toMatchObject({
+    title: 'Phòng sáng',
+    monthlyRent: 2200000,
+    areaM2: 20.5,
+    photos: [{ imageUrl: uploadedUrl, sortOrder: 0 }],
+    maxOccupants: 2,
+  });
+  await ReactTestRenderer.act(async () =>
+    button('Đăng công khai').props.onPress(),
+  );
+  expect(texts()).toContain('Đang công khai');
+  expect(view.root.findByType(Image).props.source).toEqual(imageSource);
+  await ReactTestRenderer.act(() =>
+    view.root.findByType(Image).props.onError(),
+  );
+  expect(texts()).toContain('Không tải được ảnh phòng.');
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    expect.stringMatching(/\/api\/v1\/listings\/listing-a\/status$/),
+    expect.objectContaining({
+      method: 'PATCH',
+      headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+      body: JSON.stringify({ status: 'PUBLISHED' }),
+    }),
+  );
 });
