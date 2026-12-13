@@ -12,7 +12,10 @@ public enum ErrorCode {
     PASSWORD_LENGTH(MessageKeyConstant.PASSWORD_LENGTH, HttpStatus.BAD_REQUEST),
     EMAIL_ALREADY_EXISTS(MessageKeyConstant.EMAIL_ALREADY_EXISTS, HttpStatus.CONFLICT),
     INVALID_CREDENTIALS(MessageKeyConstant.INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED),
-    AUTH_UNAUTHORIZED(MessageKeyConstant.AUTH_UNAUTHORIZED, HttpStatus.UNAUTHORIZED);
+    AUTH_UNAUTHORIZED(MessageKeyConstant.AUTH_UNAUTHORIZED, HttpStatus.UNAUTHORIZED),
+    FORBIDDEN(MessageKeyConstant.LISTING_FORBIDDEN, HttpStatus.FORBIDDEN),
+    LISTING_NOT_FOUND(MessageKeyConstant.LISTING_NOT_FOUND, HttpStatus.NOT_FOUND),
+    INVALID_STATUS_TRANSITION(MessageKeyConstant.LISTING_INVALID_STATUS, HttpStatus.CONFLICT);
 
     private final String messageKey;
     private final HttpStatus status;
