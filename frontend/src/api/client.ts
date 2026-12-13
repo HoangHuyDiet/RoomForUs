@@ -46,7 +46,7 @@ export async function request<T>(
         response.status,
       );
     }
-    if (!payload?.data) {
+    if (!payload || !Object.prototype.hasOwnProperty.call(payload, 'data')) {
       throw new Error('Phản hồi từ máy chủ không hợp lệ.');
     }
     return payload.data;

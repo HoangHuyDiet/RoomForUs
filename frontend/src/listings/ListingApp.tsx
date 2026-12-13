@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -12,7 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AuthScreen from '../auth/AuthScreen';
+import { authSessionStorage } from '../auth/sessionStorage';
 import { publicListingApi } from './publicApi';
+import { isUnauthorized, savedListingApi } from './savedApi';
 import { SAMPLE_LISTINGS } from './sampleListings';
 import {
   EMPTY_FILTERS,
@@ -35,7 +37,7 @@ const colors = {
   warning: '#9A6820',
 };
 
-type Screen = 'list' | 'filters' | 'detail' | 'account';
+type Screen = 'list' | 'filters' | 'detail' | 'saved' | 'account';
 type DataSource = 'loading' | 'api' | 'sample';
 
 function money(value: number) {
@@ -89,7 +91,21 @@ function RoomImage({ uri, style }: { uri?: string; style: object }) {
   return <Image source={{ uri }} style={style} onError={() => setFailed(true)} resizeMode="cover" />;
 }
 
-function RoomCard({ listing, onPress }: { listing: Listing; onPress: () => void }) {
+function RoomCard({
+  listing,
+  onPress,
+  saved = false,
+  saving = false,
+  onToggleSave,
+  showPetPolicy = true,
+}: {
+  listing: Listing;
+  onPress: () => void;
+  saved?: boolean;
+  saving?: boolean;
+  onToggleSave?: () => void;
+  showPetPolicy?: boolean;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -99,6 +115,20 @@ function RoomCard({ listing, onPress }: { listing: Listing; onPress: () => void 
     >
       <View style={styles.cardPhotoWrap}>
         <RoomImage uri={listing.photoUrls[0]} style={styles.cardPhoto} />
+        {onToggleSave ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={saved ? 'Bỏ lưu phòng' : 'Lưu phòng'}
+            accessibilityState={{ selected: saved, disabled: saving }}
+            disabled={saving}
+            onPress={event => { event.stopPropagation(); onToggleSave(); }}
+            style={styles.saveIconButton}
+          >
+            {saving ? <ActivityIndicator size="small" color={colors.green} /> : (
+              <Text style={[styles.saveIcon, saved && styles.saveIconSelected]}>{saved ? '♥' : '♡'}</Text>
+            )}
+          </Pressable>
+        ) : null}
         <View style={styles.photoBadge}><Text style={styles.photoBadgeText}>Còn phòng</Text></View>
       </View>
       <View style={styles.cardBody}>
@@ -112,8 +142,10 @@ function RoomCard({ listing, onPress }: { listing: Listing; onPress: () => void 
           <Text style={styles.metaText}>{listing.areaM2} m²</Text>
           <Text style={styles.metaDot}>•</Text>
           <Text style={styles.metaText}>Tối đa {listing.maxOccupants} người</Text>
-          <Text style={styles.metaDot}>•</Text>
-          <Text style={styles.metaText}>{listing.petsAllowed ? 'Cho nuôi thú cưng' : 'Không thú cưng'}</Text>
+          {showPetPolicy ? <>
+            <Text style={styles.metaDot}>•</Text>
+            <Text style={styles.metaText}>{listing.petsAllowed ? 'Cho nuôi thú cưng' : 'Không thú cưng'}</Text>
+          </> : null}
         </View>
       </View>
     </Pressable>
@@ -169,6 +201,7 @@ function PriceField({
 function ListingAppContent() {
   const insets = useSafeAreaInsets();
   const [screen, setScreen] = useState<Screen>('list');
+  const [detailReturnScreen, setDetailReturnScreen] = useState<Screen>('list');
   const [filters, setFilters] = useState<ListingFilters>(EMPTY_FILTERS);
   const [draft, setDraft] = useState<ListingFilters>(EMPTY_FILTERS);
   const [searchText, setSearchText] = useState('');
@@ -178,6 +211,56 @@ function ListingAppContent() {
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [detailImageIndex, setDetailImageIndex] = useState(0);
+  const [token, setToken] = useState<string | null>(null);
+  const [savedListings, setSavedListings] = useState<Listing[]>([]);
+  const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set());
+  const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
+  const [savedLoading, setSavedLoading] = useState(false);
+  const [savedError, setSavedError] = useState('');
+  const savedRequestSequence = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    authSessionStorage.getToken().then(storedToken => {
+      if (active) setToken(storedToken);
+    }).catch(() => {
+      if (active) setToken(null);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const loadSavedListings = useCallback(async (accessToken: string) => {
+    const requestSequence = ++savedRequestSequence.current;
+    setSavedLoading(true);
+    setSavedError('');
+    try {
+      const results = await savedListingApi.list(accessToken);
+      if (requestSequence !== savedRequestSequence.current) return;
+      setSavedListings(results);
+      setSavedIds(new Set(results.map(listing => listing.id)));
+    } catch (error) {
+      if (requestSequence !== savedRequestSequence.current) return;
+      setSavedError(error instanceof Error ? error.message : 'Không tải được tin đã lưu.');
+      if (isUnauthorized(error)) {
+        await authSessionStorage.clear();
+        setToken(null);
+        setSavedListings([]);
+        setSavedIds(new Set());
+      }
+    } finally {
+      if (requestSequence === savedRequestSequence.current) setSavedLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (token) loadSavedListings(token);
+    else {
+      savedRequestSequence.current += 1;
+      setSavedLoading(false);
+      setSavedListings([]);
+      setSavedIds(new Set());
+    }
+  }, [token, loadSavedListings]);
 
   const loadListings = useCallback(async (nextFilters: ListingFilters) => {
     setLoading(true);
@@ -225,11 +308,12 @@ function ListingAppContent() {
     setScreen('list');
   }
 
-  async function openDetail(listing: Listing) {
+  async function openDetail(listing: Listing, returnTo: Screen = 'list') {
+    setDetailReturnScreen(returnTo);
     setSelectedListing(listing);
     setDetailImageIndex(0);
     setScreen('detail');
-    if (dataSource === 'api') {
+    if (dataSource === 'api' || returnTo === 'saved') {
       try {
         setLoading(true);
         const detail = await publicListingApi.detail(listing.id);
@@ -242,8 +326,46 @@ function ListingAppContent() {
     }
   }
 
+  async function toggleSaved(listing: Listing) {
+    if (dataSource !== 'api' && screen !== 'saved' && detailReturnScreen !== 'saved') {
+      setErrorMessage('Tin JSON mẫu không thể lưu. Hãy kết nối backend để lưu tin thật.');
+      return;
+    }
+    if (!token) {
+      setErrorMessage('Đăng nhập để lưu và xem tin đã lưu.');
+      setScreen('account');
+      return;
+    }
+    if (savingIds.has(listing.id)) return;
+    const removing = savedIds.has(listing.id);
+    setSavingIds(current => new Set(current).add(listing.id));
+    setErrorMessage('');
+    try {
+      if (removing) await savedListingApi.remove(token, listing.id);
+      else await savedListingApi.save(token, listing.id);
+      savedRequestSequence.current += 1;
+      if (removing) {
+        setSavedIds(current => { const next = new Set(current); next.delete(listing.id); return next; });
+        setSavedListings(current => current.filter(item => item.id !== listing.id));
+      } else {
+        setSavedIds(current => new Set(current).add(listing.id));
+        setSavedListings(current => [listing, ...current.filter(item => item.id !== listing.id)]);
+      }
+      if (screen === 'saved' && !removing) loadSavedListings(token);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Không thể cập nhật tin đã lưu.');
+      if (isUnauthorized(error)) {
+        await authSessionStorage.clear();
+        setToken(null);
+        setScreen('account');
+      }
+    } finally {
+      setSavingIds(current => { const next = new Set(current); next.delete(listing.id); return next; });
+    }
+  }
+
   const filteredSamples = dataSource === 'sample';
-  const showBottomBar = screen === 'list' || screen === 'account';
+  const showBottomBar = screen === 'list' || screen === 'saved' || screen === 'account';
 
   return (
     <View style={styles.app}>
@@ -316,6 +438,7 @@ function ListingAppContent() {
                 </Pressable>
               </View>
             )}
+            {!filteredSamples && errorMessage ? <Text accessibilityRole="alert" style={styles.listOperationError}>{errorMessage}</Text> : null}
             {!loading && !listings.length && (dataSource === 'api' || dataSource === 'sample') ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyTitle}>Chưa có phòng phù hợp</Text>
@@ -324,14 +447,21 @@ function ListingAppContent() {
               </View>
             ) : null}
             {listings.map(listing => (
-              <RoomCard key={listing.id} listing={listing} onPress={() => openDetail(listing)} />
+              <RoomCard
+                key={listing.id}
+                listing={listing}
+                saved={savedIds.has(listing.id)}
+                saving={savingIds.has(listing.id)}
+                onToggleSave={() => toggleSaved(listing)}
+                onPress={() => openDetail(listing)}
+              />
             ))}
             {loading && !listings.length && (
               <View style={styles.loadingBox}><ActivityIndicator color={colors.green} /><Text style={styles.emptyText}>Đang tải danh sách phòng...</Text></View>
             )}
             <View style={styles.listEndSpace} />
           </ScrollView>
-          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
+          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
       ) : null}
 
@@ -353,10 +483,32 @@ function ListingAppContent() {
           listing={selectedListing}
           imageIndex={detailImageIndex}
           onImageIndex={setDetailImageIndex}
-          onBack={() => { setErrorMessage(''); setScreen('list'); }}
+          onBack={() => { setErrorMessage(''); setScreen(detailReturnScreen); }}
           topInset={insets.top}
           bottomInset={insets.bottom}
           loading={loading}
+          saved={savedIds.has(selectedListing.id)}
+          saving={savingIds.has(selectedListing.id)}
+          onToggleSave={() => toggleSaved(selectedListing)}
+          message={errorMessage}
+        />
+      ) : null}
+
+      {screen === 'saved' ? (
+        <SavedScreen
+          listings={savedListings}
+          loading={savedLoading}
+          error={savedError}
+          token={token}
+          savedIds={savedIds}
+          savingIds={savingIds}
+          onSignIn={() => setScreen('account')}
+          onOpen={listing => openDetail(listing, 'saved')}
+          onToggleSave={listing => toggleSaved(listing)}
+          onRetry={() => token ? loadSavedListings(token) : undefined}
+          onSearch={() => setScreen('list')}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
         />
       ) : null}
 
@@ -365,10 +517,85 @@ function ListingAppContent() {
           <View style={[styles.accountHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
             <Text style={styles.brand}>RoomForUs</Text>
           </View>
-          <View style={styles.flex}><AuthScreen /></View>
-          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
+          <View style={styles.flex}><AuthScreen onSessionTokenChange={setToken} /></View>
+          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
       ) : null}
+    </View>
+  );
+}
+
+function SavedScreen({
+  listings,
+  loading,
+  error,
+  token,
+  savedIds,
+  savingIds,
+  onSignIn,
+  onOpen,
+  onToggleSave,
+  onRetry,
+  onSearch,
+  topInset,
+  bottomInset,
+}: {
+  listings: Listing[];
+  loading: boolean;
+  error: string;
+  token: string | null;
+  savedIds: Set<string>;
+  savingIds: Set<string>;
+  onSignIn: () => void;
+  onOpen: (listing: Listing) => void;
+  onToggleSave: (listing: Listing) => void;
+  onRetry: () => void;
+  onSearch: () => void;
+  topInset: number;
+  bottomInset: number;
+}) {
+  return (
+    <View style={styles.flex}>
+      <ScrollView contentContainerStyle={[styles.savedContent, { paddingTop: Math.max(topInset, 10) + 8 }]}>
+        <Text style={styles.eyebrow}>DANH SÁCH CỦA BẠN</Text>
+        <Text accessibilityRole="header" style={styles.savedTitle}>Phòng đã lưu</Text>
+        <Text style={styles.heroSub}>{token ? `${listings.length} phòng bạn đang cân nhắc` : 'Đăng nhập để xem những phòng đã lưu.'}</Text>
+        {!token ? (
+          <View style={styles.savedEmpty}>
+            <Text style={styles.savedEmptyGlyph}>♡</Text>
+            <Text style={styles.emptyTitle}>Đăng nhập để xem tin đã lưu</Text>
+            <Text style={styles.emptyText}>Tin được lưu theo tài khoản và sẽ còn đó khi bạn mở lại ứng dụng.</Text>
+            <ActionButton label="Đăng nhập" onPress={onSignIn} />
+          </View>
+        ) : loading ? (
+          <View style={styles.loadingBox}><ActivityIndicator color={colors.green} /><Text style={styles.emptyText}>Đang tải tin đã lưu...</Text></View>
+        ) : error ? (
+          <View style={styles.savedEmpty}>
+            <Text style={styles.emptyTitle}>Chưa tải được danh sách</Text>
+            <Text style={styles.emptyText}>{error}</Text>
+            <ActionButton label="Thử lại" onPress={onRetry} />
+          </View>
+        ) : listings.length ? (
+          listings.map(listing => (
+            <RoomCard
+              key={listing.id}
+              listing={listing}
+              saved={savedIds.has(listing.id)}
+              saving={savingIds.has(listing.id)}
+              showPetPolicy={false}
+              onToggleSave={() => onToggleSave(listing)}
+              onPress={() => onOpen(listing)}
+            />
+          ))
+        ) : (
+          <View style={styles.savedEmpty}>
+            <Text style={styles.savedEmptyGlyph}>♡</Text>
+            <Text style={styles.emptyTitle}>Chưa có phòng nào được lưu</Text>
+            <Text style={styles.emptyText}>Chạm biểu tượng trái tim trên phòng bạn thích để lưu lại.</Text>
+          </View>
+        )}
+      </ScrollView>
+      <BottomBar active="saved" onSearch={onSearch} onSaved={() => {}} onAccount={onSignIn} bottomInset={bottomInset} />
     </View>
   );
 }
@@ -467,6 +694,10 @@ function DetailScreen({
   topInset,
   bottomInset,
   loading,
+  saved,
+  saving,
+  onToggleSave,
+  message,
 }: {
   listing: Listing;
   imageIndex: number;
@@ -475,6 +706,10 @@ function DetailScreen({
   topInset: number;
   bottomInset: number;
   loading: boolean;
+  saved: boolean;
+  saving: boolean;
+  onToggleSave: () => void;
+  message: string;
 }) {
   const photos = listing.photoUrls || [];
   const currentPhoto = photos[imageIndex];
@@ -541,8 +776,22 @@ function DetailScreen({
           </View>
         </View>
       </ScrollView>
+      {message ? <Text accessibilityRole="alert" style={styles.detailNotice}>{message}</Text> : null}
       <View style={[styles.detailFooter, { paddingBottom: Math.max(bottomInset, 12) }]}>
         <ActionButton label="‹  Quay lại danh sách" secondary onPress={onBack} />
+        <View style={styles.detailSaveSpacer} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={saved ? 'Bỏ lưu phòng' : 'Lưu phòng'}
+          accessibilityState={{ selected: saved, disabled: saving }}
+          disabled={saving}
+          onPress={onToggleSave}
+          style={[styles.detailSaveButton, saved && styles.detailSaveButtonActive, saving && styles.disabled]}
+        >
+          {saving ? <ActivityIndicator color={colors.green} /> : (
+            <Text style={[styles.detailSaveText, saved && styles.detailSaveTextActive]}>{saved ? '♥ Đã lưu' : '♡ Lưu phòng'}</Text>
+          )}
+        </Pressable>
       </View>
     </View>
   );
@@ -564,11 +813,13 @@ function DetailSection({ children, title }: { children: React.ReactNode; title: 
 function BottomBar({
   active,
   onSearch,
+  onSaved,
   onAccount,
   bottomInset,
 }: {
-  active: 'search' | 'account';
+  active: 'search' | 'saved' | 'account';
   onSearch: () => void;
+  onSaved: () => void;
   onAccount: () => void;
   bottomInset: number;
 }) {
@@ -577,6 +828,10 @@ function BottomBar({
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'search' }} onPress={onSearch} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'search' && styles.tabActive]}>⌕</Text>
         <Text style={[styles.tabLabel, active === 'search' && styles.tabActive]}>Tìm phòng</Text>
+      </Pressable>
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
+        <Text style={[styles.tabGlyph, active === 'saved' && styles.tabActive]}>{active === 'saved' ? '♥' : '♡'}</Text>
+        <Text style={[styles.tabLabel, active === 'saved' && styles.tabActive]}>Đã lưu</Text>
       </Pressable>
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'account' }} onPress={onAccount} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'account' && styles.tabActive]}>◯</Text>
@@ -624,12 +879,16 @@ const styles = StyleSheet.create({
   sampleNotice: { marginBottom: 10, padding: 9, borderRadius: 10, backgroundColor: '#FFF5E6' },
   sampleNoticeText: { color: colors.warning, fontSize: 11, textAlign: 'center', fontWeight: '600' },
   sampleErrorText: { color: colors.muted, textAlign: 'center', fontSize: 10, marginTop: 3 },
+  listOperationError: { color: colors.warning, backgroundColor: '#FFF5E6', borderRadius: 10, padding: 10, fontSize: 12, marginBottom: 10 },
   sampleRetry: { color: colors.greenDark, textAlign: 'center', fontSize: 11, fontWeight: '800', marginTop: 6 },
   listEndSpace: { height: 18 },
   roomCard: { backgroundColor: colors.white, borderRadius: 17, overflow: 'hidden', borderWidth: 1, borderColor: colors.line, marginBottom: 13 },
   cardPhotoWrap: { height: 174, backgroundColor: colors.subtle },
   cardPhoto: { width: '100%', height: '100%' },
   photoBadge: { position: 'absolute', top: 10, left: 10, backgroundColor: colors.white, borderRadius: 7, paddingHorizontal: 8, paddingVertical: 5 },
+  saveIconButton: { position: 'absolute', top: 8, right: 8, width: 38, height: 38, borderRadius: 20, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', elevation: 2 },
+  saveIcon: { color: colors.ink, fontSize: 23, lineHeight: 27 },
+  saveIconSelected: { color: colors.green },
   photoBadgeText: { color: colors.green, fontSize: 10, fontWeight: '700' },
   cardBody: { paddingHorizontal: 13, paddingTop: 11, paddingBottom: 12 },
   priceRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
@@ -657,6 +916,10 @@ const styles = StyleSheet.create({
   brand: { color: colors.green, fontSize: 21, fontWeight: '800' },
   bottomBar: { minHeight: 58, flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 7 },
   tabButton: { flex: 1, minHeight: 48, justifyContent: 'center', alignItems: 'center', gap: 1 },
+  savedContent: { flexGrow: 1, paddingHorizontal: 16 },
+  savedTitle: { color: colors.ink, fontSize: 27, lineHeight: 34, fontWeight: '800', marginTop: 8 },
+  savedEmpty: { flex: 1, minHeight: 280, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, gap: 12 },
+  savedEmptyGlyph: { color: colors.green, fontSize: 46, lineHeight: 54 },
   tabGlyph: { color: colors.muted, fontSize: 21, lineHeight: 24 },
   tabLabel: { color: colors.muted, fontSize: 10, fontWeight: '600' },
   tabActive: { color: colors.green, fontWeight: '800' },
@@ -710,4 +973,10 @@ const styles = StyleSheet.create({
   bodyText: { color: colors.muted, fontSize: 13, lineHeight: 20 },
   tagSoft: { color: colors.greenDark, backgroundColor: colors.greenSoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, fontSize: 10, overflow: 'hidden' },
   detailFooter: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 12, paddingTop: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  detailSaveSpacer: { flex: 1 },
+  detailSaveButton: { minWidth: 112, minHeight: 48, borderRadius: 12, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  detailSaveButtonActive: { backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: colors.line },
+  detailSaveText: { color: colors.white, fontWeight: '700', fontSize: 13 },
+  detailSaveTextActive: { color: colors.greenDark },
+  detailNotice: { position: 'absolute', bottom: 72, left: 16, right: 16, color: colors.warning, backgroundColor: colors.white, borderRadius: 10, padding: 10, fontSize: 12 },
 });
