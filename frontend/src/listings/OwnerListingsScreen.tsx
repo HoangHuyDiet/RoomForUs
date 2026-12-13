@@ -15,7 +15,9 @@ import {
   View,
 } from 'react-native';
 import { ApiError } from '../api/client';
-import { listingApi } from './api';
+import { authApi } from '../auth/api';
+import { launchImageLibrary } from 'react-native-image-picker';
+import { listingApi, listingImageSource } from './api';
 import type { Listing, ListingInput, ListingStatus } from './api';
 
 type Props = { token: string; onBack: () => void; onExpired: () => void };
@@ -26,7 +28,7 @@ type Form = Omit<
   monthlyRent: string;
   areaM2: string;
   maxOccupants: string;
-  photos: string;
+  photos: string[];
 };
 const fields = [
   { key: 'title', label: 'Tiêu đề tin', max: 200 },
@@ -37,12 +39,6 @@ const fields = [
   { key: 'areaM2', label: 'Diện tích (m²)', numeric: true },
   { key: 'maxOccupants', label: 'Số người ở tối đa', numeric: true },
   { key: 'description', label: 'Mô tả phòng', multiline: true },
-  {
-    key: 'photos',
-    label: 'Liên kết ảnh',
-    multiline: true,
-    hint: 'https://… (mỗi dòng một ảnh)',
-  },
 ] as const;
 const empty: Form = {
   title: '',
@@ -55,7 +51,7 @@ const empty: Form = {
   maxOccupants: '',
   furnished: false,
   petsAllowed: false,
-  photos: '',
+  photos: [],
 };
 const labels: Record<ListingStatus, string> = {
   DRAFT: 'Bản nháp',
@@ -117,15 +113,6 @@ function listingInput(form: Form): ListingInput {
   ) {
     throw new Error('Số người tối đa phải là số nguyên dương hợp lệ.');
   }
-  const urls = form.photos
-    .split(/\r?\n/)
-    .map(url => url.trim())
-    .filter(Boolean);
-  if (urls.some(url => !/^https?:\/\/[^/\s]+[^\s]*$/.test(url))) {
-    throw new Error(
-      'Mỗi ảnh cần một liên kết bắt đầu bằng https:// hoặc http://.',
-    );
-  }
   return {
     title: title.trim(),
     description: description.trim(),
@@ -137,8 +124,22 @@ function listingInput(form: Form): ListingInput {
     maxOccupants: Number(occupants),
     furnished: form.furnished,
     petsAllowed: form.petsAllowed,
-    photos: urls.map((imageUrl, sortOrder) => ({ imageUrl, sortOrder })),
+    photos: form.photos.map((imageUrl, sortOrder) => ({ imageUrl, sortOrder })),
   };
+}
+
+function ListingImage({ url, label }: { url: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? (
+    <Text style={styles.muted}>Không tải được ảnh phòng.</Text>
+  ) : (
+    <Image
+      source={{ uri: listingImageSource(url) }}
+      style={styles.image}
+      accessibilityLabel={label}
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 export default function OwnerListingsScreen({
@@ -153,19 +154,30 @@ export default function OwnerListingsScreen({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [uploading, setUploading] = useState(false);
   const pending = useRef(false);
 
   const showError = useCallback(
-    (failure: unknown) => {
+    async (failure: unknown, report = setError) => {
       if (failure instanceof ApiError && failure.status === 401) {
-        onExpired();
+        try {
+          await authApi.me(token);
+          report('Máy chủ chưa cho phép thao tác này. Vui lòng thử lại sau.');
+        } catch (profileError) {
+          if (profileError instanceof ApiError && profileError.status === 401) {
+            onExpired();
+          } else {
+            report('Chưa kiểm tra được phiên đăng nhập. Vui lòng thử lại.');
+          }
+        }
       } else {
-        setError(
+        report(
           failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
         );
       }
     },
-    [onExpired],
+    [onExpired, token],
   );
 
   const load = useCallback(
@@ -178,7 +190,7 @@ export default function OwnerListingsScreen({
         );
         setNextPage(view.page + 1 < view.totalPages ? view.page + 1 : null);
       } catch (failure) {
-        showError(failure);
+        await showError(failure);
       }
     },
     [showError, token],
@@ -193,7 +205,7 @@ export default function OwnerListingsScreen({
       try {
         await action();
       } catch (failure) {
-        showError(failure);
+        await showError(failure);
       } finally {
         pending.current = false;
         setBusy(false);
@@ -229,6 +241,7 @@ export default function OwnerListingsScreen({
 
   function open(listing?: Listing) {
     setError('');
+    setUploadError('');
     if (!listing) {
       setEditor({ form: empty });
       return;
@@ -240,7 +253,7 @@ export default function OwnerListingsScreen({
         monthlyRent: String(listing.monthlyRent),
         areaM2: String(listing.areaM2),
         maxOccupants: String(listing.maxOccupants),
-        photos: listing.photos.map(photo => photo.imageUrl).join('\n'),
+        photos: listing.photos.map(photo => photo.imageUrl),
       },
     });
   }
@@ -263,6 +276,69 @@ export default function OwnerListingsScreen({
       else await listingApi.create(token, input);
       setEditor(null);
       await load(0);
+    });
+  }
+
+  function chooseImages() {
+    run(async () => {
+      setUploadError('');
+      try {
+        const result = await launchImageLibrary({
+          mediaType: 'photo',
+          selectionLimit: 8,
+          assetRepresentationMode: 'compatible',
+          restrictMimeTypes: ['image/jpeg', 'image/png'],
+        });
+        if (result.didCancel) return;
+        if (result.errorCode || !result.assets?.length) {
+          throw new Error('Không đọc được ảnh. Vui lòng chọn lại.');
+        }
+
+        const files = result.assets.map(asset => {
+          if (
+            !asset.uri ||
+            (asset.type !== 'image/jpeg' && asset.type !== 'image/png')
+          ) {
+            throw new Error('Vui lòng chọn ảnh JPEG hoặc PNG.');
+          }
+          if (
+            asset.fileSize !== undefined &&
+            asset.fileSize > 5 * 1024 * 1024
+          ) {
+            throw new Error('Mỗi ảnh phải nhỏ hơn hoặc bằng 5 MB.');
+          }
+          return {
+            uri: asset.uri,
+            type: asset.type,
+            name:
+              asset.fileName ||
+              (asset.type === 'image/png' ? 'phong.png' : 'phong.jpg'),
+          };
+        });
+        setUploading(true);
+        for (const file of files) {
+          const { imageUrl } = await listingApi.uploadImage(token, file);
+          if (!imageUrl) throw new Error('Máy chủ chưa trả về địa chỉ ảnh.');
+          setEditor(
+            current =>
+              current && {
+                ...current,
+                form: {
+                  ...current.form,
+                  photos: [...current.form.photos, imageUrl],
+                },
+              },
+          );
+        }
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status === 503) {
+          setUploadError('Kho ảnh chưa sẵn sàng. Vui lòng thử tải lại ảnh.');
+        } else {
+          await showError(failure, setUploadError);
+        }
+      } finally {
+        setUploading(false);
+      }
     });
   }
 
@@ -324,7 +400,6 @@ export default function OwnerListingsScreen({
                 <Text style={styles.label}>{field.label}</Text>
                 <TextInput
                   accessibilityLabel={field.label}
-                  placeholder={'hint' in field ? field.hint : undefined}
                   editable={!busy}
                   keyboardType={'numeric' in field ? 'decimal-pad' : 'default'}
                   multiline={'multiline' in field}
@@ -338,6 +413,40 @@ export default function OwnerListingsScreen({
                 />
               </View>
             ))}
+            <View style={styles.field}>
+              <Text style={styles.label}>Ảnh phòng</Text>
+              <Action
+                label={
+                  uploading ? 'Đang tải ảnh lên…' : 'Chọn ảnh từ bộ sưu tập'
+                }
+                plain
+                disabled={busy}
+                onPress={chooseImages}
+              />
+              {uploadError ? (
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {uploadError}
+                </Text>
+              ) : null}
+              {editor.form.photos.map((url, index) => (
+                <View key={url + ':' + index} style={styles.field}>
+                  <ListingImage url={url} label={'Ảnh phòng ' + (index + 1)} />
+                  <Action
+                    label={'Bỏ ảnh ' + (index + 1)}
+                    plain
+                    disabled={busy}
+                    onPress={() =>
+                      updateField(
+                        'photos',
+                        editor.form.photos.filter(
+                          (_, position) => position !== index,
+                        ),
+                      )
+                    }
+                  />
+                </View>
+              ))}
+            </View>
             <View style={styles.toggle}>
               <Text style={styles.label}>Có nội thất</Text>
               <Switch
@@ -376,10 +485,10 @@ export default function OwnerListingsScreen({
               <View key={listing.id} style={styles.card}>
                 <Text style={styles.badge}>{labels[listing.status]}</Text>
                 {listing.photos[0] ? (
-                  <Image
-                    source={{ uri: listing.photos[0].imageUrl }}
-                    style={styles.image}
-                    accessibilityLabel="Ảnh phòng"
+                  <ListingImage
+                    key={listing.photos[0].imageUrl}
+                    url={listing.photos[0].imageUrl}
+                    label="Ảnh phòng"
                   />
                 ) : null}
                 <Text style={styles.name}>{listing.title}</Text>

@@ -1,4 +1,13 @@
 import { request } from '../api/client';
+import { API_BASE_URL } from '../config/api';
+
+export function listingImageSource(imageUrl: string) {
+  const localImage =
+    /^https?:\/\/(?:localhost|127\.0\.0\.1|10\.0\.2\.2)(?::\d+)?(\/api\/v1\/listing-images\/[\da-f-]{36})$/i.exec(
+      imageUrl,
+    );
+  return localImage && API_BASE_URL ? API_BASE_URL + localImage[1] : imageUrl;
+}
 
 export type ListingStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED';
 export type ListingInput = {
@@ -29,6 +38,18 @@ function write(token: string, path: string, method: string, body: unknown) {
 }
 
 export const listingApi = {
+  uploadImage: (
+    token: string,
+    file: { uri: string; type: string; name: string },
+  ) => {
+    const body = new FormData();
+    body.append('file', file as unknown as Blob);
+    return request<{ imageUrl: string }>('/listing-images', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body,
+    });
+  },
   mine: (token: string, page: number) =>
     request<ListingPage>('/me/listings?page=' + page, {
       headers: { Authorization: 'Bearer ' + token },
