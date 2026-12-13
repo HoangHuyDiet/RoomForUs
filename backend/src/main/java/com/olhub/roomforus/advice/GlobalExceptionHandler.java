@@ -12,6 +12,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @RestControllerAdvice
 @RequiredArgsConstructor
@@ -25,9 +27,14 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-            MethodArgumentTypeMismatchException.class})
+            MethodArgumentTypeMismatchException.class, MissingServletRequestPartException.class})
     public ResponseEntity<ResponseGeneral<Void>> handleInvalidRequest(Locale locale) {
         return response(ErrorCode.VALIDATION_ERROR, locale);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ResponseGeneral<Void>> handleUploadLimit(Locale locale) {
+        return response(ErrorCode.IMAGE_TOO_LARGE, locale);
     }
 
     private ResponseEntity<ResponseGeneral<Void>> response(ErrorCode error, Locale locale) {

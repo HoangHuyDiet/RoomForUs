@@ -12,7 +12,7 @@ RoomForUs giúp người tìm phòng lọc tin theo nhu cầu và giúp người
 6. [Viết báo cáo và chuẩn bị slide](#6-viết-báo-cáo-và-chuẩn-bị-slide)
 
 
-Các quy tắc nghiệp vụ và API trong bộ tài liệu là đặc tả để nhóm triển khai. Bộ khung repo đã có entity, repository, xác thực JWT và migration. Các API nghiệp vụ còn phải được hiện thực hóa, và UI/UX đang chờ nhóm duyệt.
+Các quy tắc nghiệp vụ và API trong bộ tài liệu là đặc tả để nhóm triển khai. Repo đã có entity, repository, migration và API đăng ký, đăng nhập, đọc hồ sơ bằng JWT. Các API tin đăng, lưu tin và yêu cầu xem phòng thuộc các module tiếp theo.
 
 ## 1. Phân tích nghiệp vụ
 
@@ -194,6 +194,7 @@ Tất cả đường dẫn trong bảng đều bắt đầu sau prefix `/api/v1`
 |---|---|---|---|
 | 1 | `POST /auth/register` | Công khai | `{ fullName, email, password }` → `201 User` |
 | 1 | `POST /auth/login` | Công khai | `{ email, password }` → `200 { accessToken, tokenType, expiresIn, user }` |
+| 1 | `GET /auth/me` | Đăng nhập | Bearer JWT → `200 User` của tài khoản hiện tại |
 | 1 | `GET /me/listings` | Đăng nhập | Phân trang → `200 Page<Listing>` của mình |
 | 1 | `POST /listings` | Đăng nhập | `ListingInput` → `201 Listing` ở trạng thái nháp |
 | 1 | `PUT /listings/{listingId}` | Chủ tin | Toàn bộ `ListingInput` → `200 Listing` |

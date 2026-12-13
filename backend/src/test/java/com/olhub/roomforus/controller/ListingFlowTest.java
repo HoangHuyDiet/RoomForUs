@@ -14,10 +14,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.storage.enabled=false")
 @AutoConfigureMockMvc
 @Transactional
 class ListingFlowTest {
@@ -25,6 +26,14 @@ class ListingFlowTest {
     @Autowired private ObjectMapper json;
     @Autowired private UserRepository users;
     @Autowired private JwtService jwt;
+
+    @Test
+    void disabledImageStorageReturnsUnavailableToAuthenticatedOwner() throws Exception {
+        var image = new MockMultipartFile("file", "room.png", "image/png", new byte[] {1});
+        http.perform(multipart("/api/v1/listing-images").file(image).header("Authorization", bearer()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STORAGE_UNAVAILABLE"));
+    }
 
     @Test
     void ownerCanManageListingAndOtherAccountsAreDenied() throws Exception {

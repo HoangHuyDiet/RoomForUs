@@ -15,7 +15,11 @@ public enum ErrorCode {
     AUTH_UNAUTHORIZED(MessageKeyConstant.AUTH_UNAUTHORIZED, HttpStatus.UNAUTHORIZED),
     FORBIDDEN(MessageKeyConstant.LISTING_FORBIDDEN, HttpStatus.FORBIDDEN),
     LISTING_NOT_FOUND(MessageKeyConstant.LISTING_NOT_FOUND, HttpStatus.NOT_FOUND),
-    INVALID_STATUS_TRANSITION(MessageKeyConstant.LISTING_INVALID_STATUS, HttpStatus.CONFLICT);
+    INVALID_STATUS_TRANSITION(MessageKeyConstant.LISTING_INVALID_STATUS, HttpStatus.CONFLICT),
+    INVALID_IMAGE("listing.image-invalid", HttpStatus.UNSUPPORTED_MEDIA_TYPE),
+    IMAGE_TOO_LARGE("listing.image-too-large", HttpStatus.PAYLOAD_TOO_LARGE),
+    IMAGE_NOT_FOUND("listing.image-not-found", HttpStatus.NOT_FOUND),
+    STORAGE_UNAVAILABLE("listing.storage-unavailable", HttpStatus.SERVICE_UNAVAILABLE);
 
     private final String messageKey;
     private final HttpStatus status;
