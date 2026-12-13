@@ -16,6 +16,27 @@ Chạy riêng unit test xác thực bằng `./mvnw -Dtest=AuthServiceTest,JwtSer
 
 ## Migration và kiểm thử
 
+### Chạy kho ảnh RustFS
+
+Mở Docker Desktop. Trong PowerShell ở thư mục `backend`, đặt khóa local và chạy RustFS.
+
+```powershell
+$env:RUSTFS_ACCESS_KEY = 'roomforus-local'
+$env:RUSTFS_SECRET_KEY = [guid]::NewGuid().ToString('N')
+$env:RUSTFS_ENABLED = 'true'
+docker compose -f compose.rustfs.yml up -d
+```
+
+Mở console ở `http://127.0.0.1:9001`, đăng nhập bằng hai giá trị trên và tạo bucket riêng `roomforus-images`. Giữ cùng bộ khóa trong môi trường local khi chạy lại. RustFS giữ ảnh trong Docker volume.
+
+Khởi động Spring Boot trong cùng PowerShell với cấu hình PostgreSQL và JWT thông thường. Nếu chạy bằng IntelliJ, thêm `RUSTFS_ENABLED=true`, `RUSTFS_ACCESS_KEY` và `RUSTFS_SECRET_KEY` vào **Environment variables** của cấu hình backend, dùng đúng hai khóa đã đặt khi chạy Docker, rồi khởi động lại backend. Trong Swagger, đăng nhập qua `POST /api/v1/auth/login`, dùng **Authorize** để nhập access token, rồi gọi `POST /api/v1/listing-images` với trường multipart `file`. Mỗi lần gửi nhận một ảnh JPEG hoặc PNG tối đa 5 MB. Dùng `data.imageUrl` trả về cho `photos[].imageUrl` của API tạo hoặc sửa tin.
+
+Backend trả ảnh qua `GET /api/v1/listing-images/{id}`. Bucket để riêng tư và người có URL có thể đọc ảnh qua backend. Khi backend có địa chỉ riêng, đặt `ROOMFORUS_PUBLIC_BASE_URL` thành địa chỉ mà app truy cập được. Với Android debug dùng ADB reverse, địa chỉ mặc định là `http://127.0.0.1:8080`.
+
+Để chạy kiểm thử upload và tải lại ảnh với RustFS đang chạy, đặt `$env:RUSTFS_SMOKE_TEST = 'true'` rồi chạy `./mvnw.cmd -Dtest=ListingImageStorageTest test`. Test tạo và dọn một bucket riêng.
+
+### Liquibase và PostgreSQL
+
 Liquibase đọc `src/main/resources/db/changelog/master.xml`. Thêm thay đổi schema bằng file XML mới trong `changes/`, theo tên `YYYYMMDD-HHmm-name.xml`, rồi khai báo file trong master. Hibernate dùng `ddl-auto=validate`.
 
 Migration UUIDv7 thay ID cũ và ánh xạ lại khóa ngoại. Nếu database đang chứa dữ liệu thật, sao lưu trước khi lần đầu chạy phiên bản này. Các giá trị ID cũ thay đổi, còn các liên kết trong database được giữ qua ánh xạ.
