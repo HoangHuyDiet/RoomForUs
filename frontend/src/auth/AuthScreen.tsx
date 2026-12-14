@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import type { TextInputProps } from 'react-native';
 import { authApi, AuthApiError } from './api';
+import { authSessionStorage } from './sessionStorage';
 import type { User } from './api';
 import OwnerListingsScreen from '../listings/OwnerListingsScreen';
 
@@ -69,7 +70,11 @@ function PrimaryAction({
   );
 }
 
-export default function AuthScreen() {
+export default function AuthScreen({
+  onSessionTokenChange,
+}: {
+  onSessionTokenChange?: (token: string | null) => void;
+}) {
   const [registering, setRegistering] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -82,6 +87,28 @@ export default function AuthScreen() {
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
   const inFlight = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    authSessionStorage.getToken().then(async token => {
+      if (!token) return;
+      try {
+        const user = await authApi.me(token);
+        if (active) {
+          setSession({ token, user });
+          onSessionTokenChange?.(token);
+        }
+      } catch {
+        await authSessionStorage.clear();
+        if (active) onSessionTokenChange?.(null);
+      }
+    }).catch(() => {
+      if (active) onSessionTokenChange?.(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [onSessionTokenChange]);
 
   function changeMode(next: boolean) {
     setRegistering(next);
@@ -123,7 +150,9 @@ export default function AuthScreen() {
       } else {
         const { accessToken } = await authApi.login(credentials);
         const user = await authApi.me(accessToken);
+        await authSessionStorage.saveToken(accessToken);
         setSession({ token: accessToken, user });
+        onSessionTokenChange?.(accessToken);
         setPassword('');
         setShowPassword(false);
       }
@@ -149,7 +178,9 @@ export default function AuthScreen() {
       setSession({ ...session, user });
     } catch (failure) {
       if (failure instanceof AuthApiError && failure.status === 401) {
+        await authSessionStorage.clear();
         setSession(null);
+        onSessionTokenChange?.(null);
       }
       setError(
         failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
@@ -161,6 +192,8 @@ export default function AuthScreen() {
   }
 
   function signOut() {
+    authSessionStorage.clear().catch(() => undefined);
+    onSessionTokenChange?.(null);
     setSession(null);
     setEmail('');
     setFullName('');
