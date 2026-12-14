@@ -14,6 +14,7 @@ import type { TextInputProps } from 'react-native';
 import { authApi, AuthApiError } from './api';
 import type { User } from './api';
 import OwnerListingsScreen from '../listings/OwnerListingsScreen';
+import ViewingRequestScreen from '../listings/ViewingRequestScreen';
 
 type Session = { token: string; user: User };
 
@@ -81,6 +82,7 @@ export default function AuthScreen() {
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
+  const [showViewingRequest, setShowViewingRequest] = useState(false);
   const inFlight = useRef(false);
 
   function changeMode(next: boolean) {
@@ -169,6 +171,7 @@ export default function AuthScreen() {
 
   const expireSession = useCallback(() => {
     setShowListings(false);
+    setShowViewingRequest(false);
     setSession(null);
     setError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
   }, []);
@@ -178,6 +181,16 @@ export default function AuthScreen() {
       <OwnerListingsScreen
         token={session.token}
         onBack={() => setShowListings(false)}
+        onExpired={expireSession}
+      />
+    );
+  }
+
+  if (session && showViewingRequest) {
+    return (
+      <ViewingRequestScreen
+        token={session.token}
+        onBack={() => setShowViewingRequest(false)}
         onExpired={expireSession}
       />
     );
@@ -216,6 +229,11 @@ export default function AuthScreen() {
               label="Tin của tôi"
               busy={busy}
               onPress={() => setShowListings(true)}
+            />
+            <PrimaryAction
+              label="Yêu cầu xem phòng"
+              busy={busy}
+              onPress={() => setShowViewingRequest(true)}
             />
             <Pressable
               accessibilityRole="button"

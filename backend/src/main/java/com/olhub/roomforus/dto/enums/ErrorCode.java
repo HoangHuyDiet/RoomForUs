@@ -19,7 +19,12 @@ public enum ErrorCode {
     INVALID_IMAGE("listing.image-invalid", HttpStatus.UNSUPPORTED_MEDIA_TYPE),
     IMAGE_TOO_LARGE("listing.image-too-large", HttpStatus.PAYLOAD_TOO_LARGE),
     IMAGE_NOT_FOUND("listing.image-not-found", HttpStatus.NOT_FOUND),
-    STORAGE_UNAVAILABLE("listing.storage-unavailable", HttpStatus.SERVICE_UNAVAILABLE);
+    STORAGE_UNAVAILABLE("listing.storage-unavailable", HttpStatus.SERVICE_UNAVAILABLE),
+    VIEWING_INVALID_TIME(MessageKeyConstant.VIEWING_INVALID_TIME, HttpStatus.BAD_REQUEST),
+    VIEWING_EXCEEDS_OCCUPANTS(MessageKeyConstant.VIEWING_EXCEEDS_OCCUPANTS, HttpStatus.BAD_REQUEST),
+    VIEWING_PETS_NOT_ALLOWED(MessageKeyConstant.VIEWING_PETS_NOT_ALLOWED, HttpStatus.BAD_REQUEST),
+    VIEWING_SELF_REQUEST(MessageKeyConstant.VIEWING_SELF_REQUEST, HttpStatus.FORBIDDEN),
+    VIEWING_NOT_PUBLISHED(MessageKeyConstant.VIEWING_NOT_PUBLISHED, HttpStatus.BAD_REQUEST);
 
     private final String messageKey;
     private final HttpStatus status;
