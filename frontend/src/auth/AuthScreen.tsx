@@ -166,6 +166,13 @@ export default function AuthScreen({
     }
   }
 
+  const clearSession = useCallback(() => {
+    authSessionStorage.clear().catch(() => undefined);
+    setSession(null);
+    setShowListings(false);
+    onSessionTokenChange?.(null);
+  }, [onSessionTokenChange]);
+
   async function refreshProfile() {
     if (!session || inFlight.current) {
       return;
@@ -178,9 +185,7 @@ export default function AuthScreen({
       setSession({ ...session, user });
     } catch (failure) {
       if (failure instanceof AuthApiError && failure.status === 401) {
-        await authSessionStorage.clear();
-        setSession(null);
-        onSessionTokenChange?.(null);
+        clearSession();
       }
       setError(
         failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
@@ -192,19 +197,16 @@ export default function AuthScreen({
   }
 
   function signOut() {
-    authSessionStorage.clear().catch(() => undefined);
-    onSessionTokenChange?.(null);
-    setSession(null);
+    clearSession();
     setEmail('');
     setFullName('');
     changeMode(false);
   }
 
   const expireSession = useCallback(() => {
-    setShowListings(false);
-    setSession(null);
+    clearSession();
     setError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-  }, []);
+  }, [clearSession]);
 
   if (session && showListings) {
     return (

@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ApiError } from '../api/client';
 import AuthScreen from '../auth/AuthScreen';
 import { authSessionStorage } from '../auth/sessionStorage';
 import { publicListingApi } from './publicApi';
@@ -37,7 +38,10 @@ const colors = {
   warning: '#9A6820',
 };
 
-type Screen = 'list' | 'filters' | 'detail' | 'saved' | 'account';
+// The save API is still under review in the backend PR. Enable the controls after it is available.
+const SAVED_LISTINGS_API_ENABLED = false;
+
+type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'account';
 type DataSource = 'loading' | 'api' | 'sample';
 
 function money(value: number) {
@@ -80,6 +84,7 @@ function ActionButton({
 
 function RoomImage({ uri, style }: { uri?: string; style: object }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [uri]);
   if (!uri || failed) {
     return (
       <View style={[style, styles.imageFallback]}>
@@ -218,6 +223,9 @@ function ListingAppContent() {
   const [savedLoading, setSavedLoading] = useState(false);
   const [savedError, setSavedError] = useState('');
   const savedRequestSequence = useRef(0);
+  const listingRequestSequence = useRef(0);
+  const detailRequestSequence = useRef(0);
+  const detailReturnScreenRef = useRef<Screen>('list');
 
   useEffect(() => {
     let active = true;
@@ -253,7 +261,7 @@ function ListingAppContent() {
   }, []);
 
   useEffect(() => {
-    if (token) loadSavedListings(token);
+    if (token && SAVED_LISTINGS_API_ENABLED) loadSavedListings(token);
     else {
       savedRequestSequence.current += 1;
       setSavedLoading(false);
@@ -263,13 +271,16 @@ function ListingAppContent() {
   }, [token, loadSavedListings]);
 
   const loadListings = useCallback(async (nextFilters: ListingFilters) => {
+    const requestSequence = ++listingRequestSequence.current;
     setLoading(true);
     setErrorMessage('');
     try {
       const result = await publicListingApi.list(nextFilters);
+      if (requestSequence !== listingRequestSequence.current) return;
       setListings(Array.isArray(result) ? result : []);
       setDataSource('api');
     } catch (error) {
+      if (requestSequence !== listingRequestSequence.current) return;
       const localResults = filterListings(SAMPLE_LISTINGS, nextFilters);
       setListings(localResults);
       setDataSource('sample');
@@ -277,7 +288,7 @@ function ListingAppContent() {
         error instanceof Error ? error.message : 'Không kết nối được máy chủ. Đang dùng dữ liệu mẫu.',
       );
     } finally {
-      setLoading(false);
+      if (requestSequence === listingRequestSequence.current) setLoading(false);
     }
   }, []);
 
@@ -309,7 +320,9 @@ function ListingAppContent() {
   }
 
   async function openDetail(listing: Listing, returnTo: Screen = 'list') {
+    const requestSequence = ++detailRequestSequence.current;
     setDetailReturnScreen(returnTo);
+    detailReturnScreenRef.current = returnTo;
     setSelectedListing(listing);
     setDetailImageIndex(0);
     setScreen('detail');
@@ -317,16 +330,24 @@ function ListingAppContent() {
       try {
         setLoading(true);
         const detail = await publicListingApi.detail(listing.id);
+        if (requestSequence !== detailRequestSequence.current) return;
         setSelectedListing(detail);
-      } catch {
+      } catch (error) {
+        if (requestSequence !== detailRequestSequence.current) return;
+        if (error instanceof ApiError && error.status === 404) {
+          setSelectedListing(null);
+          setScreen('unavailable');
+          return;
+        }
         setErrorMessage('Không tải được thông tin chi tiết mới nhất. Đang hiển thị dữ liệu trong danh sách.');
       } finally {
-        setLoading(false);
+        if (requestSequence === detailRequestSequence.current) setLoading(false);
       }
     }
   }
 
   async function toggleSaved(listing: Listing) {
+    if (!SAVED_LISTINGS_API_ENABLED) return;
     if (dataSource !== 'api' && screen !== 'saved' && detailReturnScreen !== 'saved') {
       setErrorMessage('Tin JSON mẫu không thể lưu. Hãy kết nối backend để lưu tin thật.');
       return;
@@ -452,7 +473,7 @@ function ListingAppContent() {
                 listing={listing}
                 saved={savedIds.has(listing.id)}
                 saving={savingIds.has(listing.id)}
-                onToggleSave={() => toggleSaved(listing)}
+                onToggleSave={SAVED_LISTINGS_API_ENABLED ? () => toggleSaved(listing) : undefined}
                 onPress={() => openDetail(listing)}
               />
             ))}
@@ -461,7 +482,7 @@ function ListingAppContent() {
             )}
             <View style={styles.listEndSpace} />
           </ScrollView>
-          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
+          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} showSaved={SAVED_LISTINGS_API_ENABLED} />}
         </>
       ) : null}
 
@@ -483,7 +504,7 @@ function ListingAppContent() {
           listing={selectedListing}
           imageIndex={detailImageIndex}
           onImageIndex={setDetailImageIndex}
-          onBack={() => { setErrorMessage(''); setScreen(detailReturnScreen); }}
+          onBack={() => { detailRequestSequence.current += 1; setErrorMessage(''); setScreen(detailReturnScreen); }}
           topInset={insets.top}
           bottomInset={insets.bottom}
           loading={loading}
@@ -491,10 +512,19 @@ function ListingAppContent() {
           saving={savingIds.has(selectedListing.id)}
           onToggleSave={() => toggleSaved(selectedListing)}
           message={errorMessage}
+          showSaveAction={SAVED_LISTINGS_API_ENABLED}
         />
       ) : null}
 
-      {screen === 'saved' ? (
+      {screen === 'unavailable' ? (
+        <UnavailableListingScreen
+          onBack={() => setScreen(detailReturnScreenRef.current)}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+        />
+      ) : null}
+
+      {screen === 'saved' && SAVED_LISTINGS_API_ENABLED ? (
         <SavedScreen
           listings={savedListings}
           loading={savedLoading}
@@ -518,9 +548,28 @@ function ListingAppContent() {
             <Text style={styles.brand}>RoomForUs</Text>
           </View>
           <View style={styles.flex}><AuthScreen onSessionTokenChange={setToken} /></View>
-          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
+          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} showSaved={SAVED_LISTINGS_API_ENABLED} />}
         </>
       ) : null}
+    </View>
+  );
+}
+
+function UnavailableListingScreen({
+  onBack,
+  topInset,
+  bottomInset,
+}: {
+  onBack: () => void;
+  topInset: number;
+  bottomInset: number;
+}) {
+  return (
+    <View style={[styles.unavailableScreen, { paddingTop: Math.max(topInset, 12) + 8, paddingBottom: Math.max(bottomInset, 12) }]}>
+      <Text style={styles.unavailableGlyph}>⌂</Text>
+      <Text accessibilityRole="header" style={styles.emptyTitle}>Tin này không còn khả dụng</Text>
+      <Text style={styles.emptyText}>Chủ phòng có thể đã đóng hoặc gỡ tin. Hãy quay lại danh sách để chọn phòng khác.</Text>
+      <ActionButton label="Quay lại danh sách" onPress={onBack} />
     </View>
   );
 }
@@ -698,6 +747,7 @@ function DetailScreen({
   saving,
   onToggleSave,
   message,
+  showSaveAction,
 }: {
   listing: Listing;
   imageIndex: number;
@@ -710,6 +760,7 @@ function DetailScreen({
   saving: boolean;
   onToggleSave: () => void;
   message: string;
+  showSaveAction: boolean;
 }) {
   const photos = listing.photoUrls || [];
   const currentPhoto = photos[imageIndex];
@@ -779,8 +830,9 @@ function DetailScreen({
       {message ? <Text accessibilityRole="alert" style={styles.detailNotice}>{message}</Text> : null}
       <View style={[styles.detailFooter, { paddingBottom: Math.max(bottomInset, 12) }]}>
         <ActionButton label="‹  Quay lại danh sách" secondary onPress={onBack} />
-        <View style={styles.detailSaveSpacer} />
-        <Pressable
+        {showSaveAction ? <>
+          <View style={styles.detailSaveSpacer} />
+          <Pressable
           accessibilityRole="button"
           accessibilityLabel={saved ? 'Bỏ lưu phòng' : 'Lưu phòng'}
           accessibilityState={{ selected: saved, disabled: saving }}
@@ -791,7 +843,8 @@ function DetailScreen({
           {saving ? <ActivityIndicator color={colors.green} /> : (
             <Text style={[styles.detailSaveText, saved && styles.detailSaveTextActive]}>{saved ? '♥ Đã lưu' : '♡ Lưu phòng'}</Text>
           )}
-        </Pressable>
+          </Pressable>
+        </> : null}
       </View>
     </View>
   );
@@ -816,12 +869,14 @@ function BottomBar({
   onSaved,
   onAccount,
   bottomInset,
+  showSaved = true,
 }: {
   active: 'search' | 'saved' | 'account';
   onSearch: () => void;
   onSaved: () => void;
   onAccount: () => void;
   bottomInset: number;
+  showSaved?: boolean;
 }) {
   return (
     <View style={[styles.bottomBar, { paddingBottom: Math.max(bottomInset, 6) }]}>
@@ -829,10 +884,10 @@ function BottomBar({
         <Text style={[styles.tabGlyph, active === 'search' && styles.tabActive]}>⌕</Text>
         <Text style={[styles.tabLabel, active === 'search' && styles.tabActive]}>Tìm phòng</Text>
       </Pressable>
-      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
+      {showSaved ? <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'saved' && styles.tabActive]}>{active === 'saved' ? '♥' : '♡'}</Text>
         <Text style={[styles.tabLabel, active === 'saved' && styles.tabActive]}>Đã lưu</Text>
-      </Pressable>
+      </Pressable> : null}
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'account' }} onPress={onAccount} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'account' && styles.tabActive]}>◯</Text>
         <Text style={[styles.tabLabel, active === 'account' && styles.tabActive]}>Tài khoản</Text>
@@ -920,6 +975,8 @@ const styles = StyleSheet.create({
   savedTitle: { color: colors.ink, fontSize: 27, lineHeight: 34, fontWeight: '800', marginTop: 8 },
   savedEmpty: { flex: 1, minHeight: 280, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, gap: 12 },
   savedEmptyGlyph: { color: colors.green, fontSize: 46, lineHeight: 54 },
+  unavailableScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 14, backgroundColor: colors.paper },
+  unavailableGlyph: { color: colors.muted, fontSize: 40, lineHeight: 48 },
   tabGlyph: { color: colors.muted, fontSize: 21, lineHeight: 24 },
   tabLabel: { color: colors.muted, fontSize: 10, fontWeight: '600' },
   tabActive: { color: colors.green, fontWeight: '800' },
