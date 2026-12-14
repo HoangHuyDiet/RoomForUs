@@ -15,6 +15,7 @@ import { authApi, AuthApiError } from './api';
 import { authSessionStorage } from './sessionStorage';
 import type { User } from './api';
 import OwnerListingsScreen from '../listings/OwnerListingsScreen';
+import ViewingRequestScreen from '../listings/ViewingRequestScreen';
 
 type Session = { token: string; user: User };
 
@@ -88,6 +89,7 @@ export default function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
+  const [showViewingRequest, setShowViewingRequest] = useState(false);
   const inFlight = useRef(false);
 
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -110,6 +112,7 @@ export default function AuthScreen({
     authSessionStorage.clear().catch(() => undefined);
     setSession(null);
     setShowListings(false);
+    setShowViewingRequest(false);
     setRestoreState('ready');
     onSessionTokenChange?.(null);
   }, [onSessionTokenChange]);
@@ -121,6 +124,7 @@ export default function AuthScreen({
         setBusy(false);
         setSession(null);
         setShowListings(false);
+        setShowViewingRequest(false);
       }
       return;
     }
@@ -278,6 +282,16 @@ export default function AuthScreen({
     );
   }
 
+  if (session && showViewingRequest) {
+    return (
+      <ViewingRequestScreen
+        token={session.token}
+        onBack={() => setShowViewingRequest(false)}
+        onExpired={expireSession}
+      />
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -311,6 +325,11 @@ export default function AuthScreen({
               label="Tin của tôi"
               busy={busy}
               onPress={() => setShowListings(true)}
+            />
+            <PrimaryAction
+              label="Yêu cầu xem phòng"
+              busy={busy}
+              onPress={() => setShowViewingRequest(true)}
             />
             <Pressable
               accessibilityRole="button"
