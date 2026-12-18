@@ -61,6 +61,7 @@ export default function ViewingRequestScreen({
   const pending = useRef(false);
 
   async function reportFailure(failure: unknown) {
+    setNotice('');
     if (failure instanceof ApiError && failure.status === 401) {
       onExpired();
       return;
@@ -70,6 +71,8 @@ export default function ViewingRequestScreen({
 
   async function loadListing() {
     if (pending.current) return;
+    setError('');
+    setNotice('');
     const id = listingId.trim();
     if (!id) {
       setError('Nhập mã tin phòng.');
@@ -77,8 +80,6 @@ export default function ViewingRequestScreen({
     }
     pending.current = true;
     setBusy(true);
-    setError('');
-    setNotice('');
     setListing(null);
     try {
       setListing(await listingApi.published(id));
@@ -92,6 +93,8 @@ export default function ViewingRequestScreen({
 
   async function submit() {
     if (pending.current || !listing) return;
+    setError('');
+    setNotice('');
     const count = Number(occupants);
     if (!/^\d+$/.test(occupants) || count < 1) {
       setError('Số người ở phải là số nguyên dương.');
@@ -120,8 +123,6 @@ export default function ViewingRequestScreen({
     }
     pending.current = true;
     setBusy(true);
-    setError('');
-    setNotice('');
     try {
       const saved = await viewingApi.create(token, listing.id, {
         preferredAt: preferredAt.toISOString(),
@@ -220,8 +221,11 @@ export default function ViewingRequestScreen({
                 editable={!busy}
               />
             </View>
-            {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-            {notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+            ) : notice ? (
+              <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Gửi yêu cầu xem"
@@ -234,8 +238,11 @@ export default function ViewingRequestScreen({
           </View>
         ) : (
           <>
-            {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-            {notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+            ) : notice ? (
+              <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>
+            ) : null}
           </>
         )}
       </ScrollView>

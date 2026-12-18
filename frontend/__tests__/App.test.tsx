@@ -182,6 +182,13 @@ test('loads a published listing and submits a viewing request', async () => {
     }),
   );
   expect(texts()).toContain('Yêu cầu đã được gửi với trạng thái PENDING.');
+
+  await ReactTestRenderer.act(() => {
+    field('Ngày xem').props.onChangeText('2020-01-01');
+  });
+  await ReactTestRenderer.act(async () => button('Gửi yêu cầu xem').props.onPress());
+  expect(texts()).toContain('Thời gian xem phòng phải ở trong tương lai.');
+  expect(texts()).not.toContain('Yêu cầu đã được gửi với trạng thái PENDING.');
 });
 
 test('creates a draft from Tin của tôi and publishes it with the owner token', async () => {
