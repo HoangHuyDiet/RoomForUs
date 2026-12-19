@@ -116,6 +116,81 @@ test('keeps sign-in visible and displays an invalid credentials response', async
   expect(button('Đăng nhập')).toBeDefined();
 });
 
+test('loads a published listing and submits a viewing request', async () => {
+  const listing = {
+    id: 'listing-view',
+    ownerId: 'owner-view',
+    title: 'Phòng view',
+    description: 'Gần công viên',
+    provinceCity: 'Hà Nội',
+    wardCommune: 'Cầu Giấy',
+    streetAddress: '8 Đường B',
+    monthlyRent: 3000000,
+    areaM2: 25,
+    maxOccupants: 2,
+    furnished: true,
+    petsAllowed: false,
+    status: 'PUBLISHED',
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+    photos: [],
+  };
+  const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const date = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}`;
+  const time = `${String(future.getHours()).padStart(2, '0')}:${String(future.getMinutes()).padStart(2, '0')}`;
+  fetchMock
+    .mockResolvedValueOnce(response({ accessToken: 'test-token' }))
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(response(listing))
+    .mockResolvedValueOnce(response({
+      id: 'request-view',
+      listingId: listing.id,
+      requesterId: user.id,
+      preferredAt: future.toISOString(),
+      occupantCount: 2,
+      hasPets: false,
+      note: 'Xem buổi chiều',
+      status: 'PENDING',
+      createdAt: future.toISOString(),
+    }, '', 201));
+
+  await ReactTestRenderer.act(() => {
+    field('Email').props.onChangeText('anna@example.test');
+    field('Mật khẩu').props.onChangeText('test-password');
+  });
+  await ReactTestRenderer.act(async () => button('Đăng nhập').props.onPress());
+  await ReactTestRenderer.act(() => button('Yêu cầu xem phòng').props.onPress());
+  await ReactTestRenderer.act(() => {
+    field('Mã tin công khai').props.onChangeText(listing.id);
+  });
+  await ReactTestRenderer.act(async () => button('Tải tin công khai').props.onPress());
+  expect(texts()).toContain('Phòng view');
+
+  await ReactTestRenderer.act(() => {
+    field('Ngày xem').props.onChangeText(date);
+    field('Giờ xem').props.onChangeText(time);
+    field('Số người ở').props.onChangeText('2');
+    field('Ghi chú').props.onChangeText('Xem buổi chiều');
+  });
+  await ReactTestRenderer.act(async () => button('Gửi yêu cầu xem').props.onPress());
+
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    expect.stringMatching(/\/api\/v1\/listings\/listing-view\/viewing-requests$/),
+    expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+    }),
+  );
+  expect(texts()).toContain('Yêu cầu đã được gửi với trạng thái PENDING.');
+
+  await ReactTestRenderer.act(() => {
+    field('Ngày xem').props.onChangeText('2020-01-01');
+  });
+  await ReactTestRenderer.act(async () => button('Gửi yêu cầu xem').props.onPress());
+  expect(texts()).toContain('Thời gian xem phòng phải ở trong tương lai.');
+  expect(texts()).not.toContain('Yêu cầu đã được gửi với trạng thái PENDING.');
+});
+
 test('creates a draft from Tin của tôi and publishes it with the owner token', async () => {
   const selected = {
     assets: [

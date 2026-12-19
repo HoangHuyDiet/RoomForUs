@@ -14,6 +14,12 @@ public final class MessageKeyConstant {
     public static final String LISTING_FORBIDDEN = "listing.forbidden";
     public static final String LISTING_NOT_FOUND = "listing.not-found";
     public static final String LISTING_INVALID_STATUS = "listing.invalid-status";
+    public static final String VIEWING_SUCCESS = "viewing.success";
+    public static final String VIEWING_INVALID_TIME = "viewing.invalid-time";
+    public static final String VIEWING_EXCEEDS_OCCUPANTS = "viewing.exceeds-occupants";
+    public static final String VIEWING_PETS_NOT_ALLOWED = "viewing.pets-not-allowed";
+    public static final String VIEWING_SELF_REQUEST = "viewing.self-request";
+    public static final String VIEWING_NOT_PUBLISHED = "viewing.not-published";
 
     private MessageKeyConstant() {
     }
