@@ -77,9 +77,10 @@ describe('public listing screens', () => {
 
   afterEach(() => act(() => tree?.unmount()));
 
-  it('shows an unavailable state when a listing was closed before its detail loads', async () => {
+  it('shows an unavailable state and removes only the closed room on return', async () => {
     const listing = room('listing-1', 'Studio đã đóng');
-    api.list.mockResolvedValue([listing]);
+    const available = room('listing-2', 'Studio còn trống');
+    api.list.mockResolvedValue([listing, available]);
     api.detail.mockRejectedValue(new ApiError('Not found', 404));
 
     await act(async () => {
@@ -97,6 +98,32 @@ describe('public listing screens', () => {
 
     expect(visibleText(tree)).toContain('Tin này không còn khả dụng');
     expect(visibleText(tree)).not.toContain(listing.title);
+
+    act(() => { pressableWithText('Quay lại danh sách', tree)!.props.onPress(); });
+    expect(visibleText(tree)).not.toContain(listing.title);
+    expect(visibleText(tree)).toContain(available.title);
+    expect(visibleText(tree)).toContain('1 phòng');
+  });
+
+  it('keeps the account tab selected when a quick filter finishes loading', async () => {
+    const search = deferred<Listing[]>();
+    api.list.mockResolvedValueOnce([]).mockReturnValueOnce(search.promise);
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<ListingApp />);
+    });
+    act(() => { pressableWithText('Dưới 3 triệu', tree)!.props.onPress(); });
+    act(() => { pressableWithText('Tài khoản', tree)!.props.onPress(); });
+    expect(pressableWithText('Tài khoản', tree)!.props.accessibilityState.selected).toBe(true);
+
+    await act(async () => {
+      search.resolve([{ ...room('cheap', 'Phòng giá tốt'), monthlyRent: 2_500_000 }]);
+      await search.promise;
+    });
+
+    expect(pressableWithText('Tài khoản', tree)!.props.accessibilityState.selected).toBe(true);
+    act(() => { pressableWithText('Tìm phòng', tree)!.props.onPress(); });
+    expect(visibleText(tree)).toContain('Phòng giá tốt');
   });
 
   it('keeps the newest filter response when older searches finish later', async () => {

@@ -311,12 +311,12 @@ function ListingAppContent() {
     setScreen('filters');
   }
 
-  async function applyFilters(nextFilters: ListingFilters) {
+  function applyFilters(nextFilters: ListingFilters) {
     const cleaned = { ...nextFilters, area: nextFilters.area.trim() };
     setFilters(cleaned);
     setSearchText(cleaned.area);
-    await loadListings(cleaned);
     setScreen('list');
+    loadListings(cleaned);
   }
 
   async function openDetail(listing: Listing, returnTo: Screen = 'list') {
@@ -335,6 +335,7 @@ function ListingAppContent() {
       } catch (error) {
         if (requestSequence !== detailRequestSequence.current) return;
         if (error instanceof ApiError && error.status === 404) {
+          setListings(current => current.filter(item => item.id !== listing.id));
           setSelectedListing(null);
           setScreen('unavailable');
           return;
