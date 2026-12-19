@@ -2,6 +2,7 @@ package com.olhub.roomforus.repository;
 
 import com.olhub.roomforus.entity.Listing;
 import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -18,6 +19,8 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
     boolean existsByIdAndStatus(UUID id, Listing.Status status);
 
     Optional<Listing> findByIdAndStatus(UUID id, Listing.Status status);
+
+    List<Listing> findByIdInAndStatus(List<UUID> ids, Listing.Status status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select listing from Listing listing where listing.id = :id")

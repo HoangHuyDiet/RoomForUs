@@ -14,6 +14,9 @@ public final class MessageKeyConstant {
     public static final String LISTING_FORBIDDEN = "listing.forbidden";
     public static final String LISTING_NOT_FOUND = "listing.not-found";
     public static final String LISTING_INVALID_STATUS = "listing.invalid-status";
+    public static final String SAVED_LISTING_SAVED = "saved-listing.saved";
+    public static final String SAVED_LISTING_REMOVED = "saved-listing.removed";
+    public static final String SAVED_LISTINGS_LOADED = "saved-listing.loaded";
 
     private MessageKeyConstant() {
     }

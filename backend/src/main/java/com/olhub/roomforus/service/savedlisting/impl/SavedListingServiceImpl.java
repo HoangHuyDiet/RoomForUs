@@ -1,21 +1,24 @@
 package com.olhub.roomforus.service.savedlisting.impl;
 
+import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.response.SavedListingResponse;
 import com.olhub.roomforus.entity.Listing;
 import com.olhub.roomforus.entity.ListingPhoto;
-import com.olhub.roomforus.entity.SavedListing;
+import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.ListingPhotoRepository;
 import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.repository.SavedListingRepository;
 import com.olhub.roomforus.service.savedlisting.SavedListingService;
+import com.olhub.roomforus.utils.UuidV7Generator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Slf4j
 @Service
@@ -31,11 +34,11 @@ public class SavedListingServiceImpl implements SavedListingService {
     public void save(UUID userId, UUID listingId) {
         log.info("(save) userId: {}, listingId: {}", userId, listingId);
         if (!listingRepository.existsByIdAndStatus(listingId, Listing.Status.PUBLISHED)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tin phòng đang hiển thị");
+            throw new BusinessException(ErrorCode.LISTING_NOT_FOUND);
         }
 
         // Atomic upsert makes repeated and concurrent saves idempotent.
-        savedListingRepository.saveIfAbsent(UUID.randomUUID(), userId, listingId);
+        savedListingRepository.saveIfAbsent(UuidV7Generator.generate(), userId, listingId);
     }
 
     @Override
@@ -49,19 +52,29 @@ public class SavedListingServiceImpl implements SavedListingService {
     @Transactional(readOnly = true)
     public List<SavedListingResponse> findAllByUserId(UUID userId) {
         log.info("(findAllByUserId) userId: {}", userId);
-        return savedListingRepository.findAllByUserIdOrderByCreatedAtDesc(userId).stream()
-                .map(SavedListing::getListingId)
-                .map(listingRepository::findById)
-                .flatMap(java.util.Optional::stream)
-                .filter(listing -> listing.getStatus() == Listing.Status.PUBLISHED)
-                .map(listing -> toResponse(listing))
+        List<UUID> orderedListingIds = savedListingRepository.findListingIdsByUserIdOrderByCreatedAtDesc(userId);
+        if (orderedListingIds.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, Listing> publishedById = listingRepository
+                .findByIdInAndStatus(orderedListingIds, Listing.Status.PUBLISHED).stream()
+                .collect(Collectors.toMap(Listing::getId, Function.identity()));
+        List<UUID> publishedIds = orderedListingIds.stream().filter(publishedById::containsKey).toList();
+        Map<UUID, List<ListingPhoto>> photosByListingId = publishedIds.isEmpty()
+                ? Map.of()
+                : listingPhotoRepository.findByListingIdInOrderBySortOrderAsc(publishedIds).stream()
+                        .collect(Collectors.groupingBy(ListingPhoto::getListingId));
+
+        return orderedListingIds.stream()
+                .map(publishedById::get)
+                .filter(java.util.Objects::nonNull)
+                .map(listing -> toResponse(listing, photosByListingId.getOrDefault(listing.getId(), List.of())))
                 .toList();
     }
 
-    private SavedListingResponse toResponse(Listing listing) {
-        String photoUrl = listingPhotoRepository.findFirstByListingIdOrderBySortOrderAsc(listing.getId())
-                .map(ListingPhoto::getImageUrl)
-                .orElse(null);
+    private SavedListingResponse toResponse(Listing listing, List<ListingPhoto> photos) {
+        String photoUrl = photos.isEmpty() ? null : photos.get(0).getImageUrl();
         return new SavedListingResponse(
                 listing.getId(),
                 listing.getTitle(),
