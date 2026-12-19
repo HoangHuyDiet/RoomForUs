@@ -6,7 +6,7 @@ import AuthScreen from '../src/auth/AuthScreen';
 
 jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(),
-}));
+}), { virtual: true });
 
 const fetchMock = jest.fn();
 const originalFetch = globalThis.fetch;

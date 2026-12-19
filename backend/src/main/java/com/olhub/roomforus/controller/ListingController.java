@@ -13,6 +13,10 @@ import com.olhub.roomforus.service.listing.ListingService;
 import com.olhub.roomforus.service.message.MessageService;
 import com.olhub.roomforus.utils.SecurityUtils;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Min;
+import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,12 +37,26 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @Slf4j
+@Validated
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class ListingController {
     private final ListingService listings;
     private final MessageService messages;
+
+    @GetMapping("/listings")
+    public ResponseGeneral<List<ListingResponse>> searchPublic(
+            @RequestParam(required = false) String area,
+            @RequestParam(required = false) @DecimalMin("0.0") BigDecimal minPrice,
+            @RequestParam(required = false) @DecimalMin("0.0") BigDecimal maxPrice,
+            @RequestParam(required = false) @Min(1) Integer occupants,
+            @RequestParam(required = false) Boolean petsAllowed,
+            Locale locale) {
+        log.info("(searchPublic) area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
+                area, minPrice, maxPrice, occupants, petsAllowed);
+        return ok(listings.searchPublished(area, minPrice, maxPrice, occupants, petsAllowed), locale);
+    }
 
     @GetMapping("/me/listings")
     public ResponseGeneral<PageResponse<ListingResponse>> mine(
