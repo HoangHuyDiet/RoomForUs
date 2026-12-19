@@ -97,6 +97,11 @@ class SavedListingFlowTest {
                 .andExpect(status().isOk());
         http.perform(delete(firstSavedPath).header("Authorization", owner.token()))
                 .andExpect(status().isOk());
+        assertThat(savedListings.findListingIdsByUserIdOrderByCreatedAtDesc(owner.id()))
+                .containsExactly(UUID.fromString(secondListingId));
+
+        http.perform(delete(secondSavedPath).header("Authorization", owner.token()))
+                .andExpect(status().isOk());
         assertThat(savedListings.findAllByUserIdOrderByCreatedAtDesc(owner.id())).isEmpty();
     }
 
