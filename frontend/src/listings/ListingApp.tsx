@@ -38,8 +38,7 @@ const colors = {
   warning: '#9A6820',
 };
 
-// The save API is still under review in the backend PR. Enable the controls after it is available.
-const SAVED_LISTINGS_API_ENABLED = false;
+const SAVED_LISTINGS_API_ENABLED = true;
 
 type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'account';
 type DataSource = 'loading' | 'api' | 'sample';
@@ -342,6 +341,8 @@ function ListingAppContent() {
         if (requestSequence !== detailRequestSequence.current) return;
         if (error instanceof ApiError && error.status === 404) {
           setListings(current => current.filter(item => item.id !== listing.id));
+          removeFromSaved(listing.id);
+          if (savedLoading && token) loadSavedListings(token);
           setSelectedListing(null);
           setScreen('unavailable');
           if (pendingSearch.current) loadListings(pendingSearch.current.filters);
@@ -354,9 +355,19 @@ function ListingAppContent() {
     }
   }
 
+  function removeFromSaved(id: string) {
+    setSavedIds(current => {
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+    setSavedListings(current => current.filter(item => item.id !== id));
+  }
+
   async function toggleSaved(listing: Listing) {
-    if (!SAVED_LISTINGS_API_ENABLED) return;
-    if (dataSource !== 'api' && screen !== 'saved' && detailReturnScreen !== 'saved') {
+    if (!SAVED_LISTINGS_API_ENABLED || savedLoading) return;
+    const fromSaved = screen === 'saved' || (screen === 'detail' && detailReturnScreen === 'saved');
+    if (dataSource !== 'api' && !fromSaved) {
       setErrorMessage('Tin JSON mẫu không thể lưu. Hãy kết nối backend để lưu tin thật.');
       return;
     }
@@ -374,8 +385,7 @@ function ListingAppContent() {
       else await savedListingApi.save(token, listing.id);
       savedRequestSequence.current += 1;
       if (removing) {
-        setSavedIds(current => { const next = new Set(current); next.delete(listing.id); return next; });
-        setSavedListings(current => current.filter(item => item.id !== listing.id));
+        removeFromSaved(listing.id);
       } else {
         setSavedIds(current => new Set(current).add(listing.id));
         setSavedListings(current => [listing, ...current.filter(item => item.id !== listing.id)]);
@@ -480,7 +490,7 @@ function ListingAppContent() {
                 key={listing.id}
                 listing={listing}
                 saved={savedIds.has(listing.id)}
-                saving={savingIds.has(listing.id)}
+                saving={savedLoading || savingIds.has(listing.id)}
                 onToggleSave={SAVED_LISTINGS_API_ENABLED ? () => toggleSaved(listing) : undefined}
                 onPress={() => openDetail(listing)}
               />
@@ -522,7 +532,7 @@ function ListingAppContent() {
           bottomInset={insets.bottom}
           loading={detailLoading}
           saved={savedIds.has(selectedListing.id)}
-          saving={savingIds.has(selectedListing.id)}
+          saving={savedLoading || savingIds.has(selectedListing.id)}
           onToggleSave={() => toggleSaved(selectedListing)}
           message={errorMessage}
           showSaveAction={SAVED_LISTINGS_API_ENABLED}
