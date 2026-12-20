@@ -105,6 +105,46 @@ describe('public listing screens', () => {
     expect(visibleText(tree)).toContain('1 phòng');
   });
 
+  it('retries the active filter after a detail 404 and ignores the earlier search', async () => {
+    const closed = { ...room('closed', 'Phòng đã đóng'), monthlyRent: 2_500_000 };
+    const available = { ...room('open', 'Phòng mới'), monthlyRent: 2_800_000 };
+    const stale = deferred<Listing[]>();
+    const refreshed = deferred<Listing[]>();
+    api.list
+      .mockResolvedValueOnce([closed])
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(refreshed.promise);
+    api.detail.mockRejectedValueOnce(new ApiError('Not found', 404));
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<ListingApp />);
+    });
+    act(() => { pressableWithText('Dưới 3 triệu', tree)!.props.onPress(); });
+    await act(async () => {
+      await pressableWithText(closed.title, tree)!.props.onPress();
+    });
+    expect(visibleText(tree)).toContain('Tin này không còn khả dụng');
+    act(() => { pressableWithText('Quay lại danh sách', tree)!.props.onPress(); });
+
+    await act(async () => {
+      stale.resolve([closed]);
+      await stale.promise;
+    });
+    expect(visibleText(tree)).not.toContain(closed.title);
+    expect(visibleText(tree)).toContain('Đang tải...');
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(api.list.mock.calls[2][0]).toEqual(api.list.mock.calls[1][0]);
+    expect(api.list.mock.calls[2][0].maxPrice).toBe('3000000');
+
+    await act(async () => {
+      refreshed.resolve([available]);
+      await refreshed.promise;
+    });
+    expect(visibleText(tree)).toContain(available.title);
+    expect(visibleText(tree)).toContain('1 phòng');
+    expect(visibleText(tree)).not.toContain(closed.title);
+  });
+
   it('keeps the account tab selected when a quick filter finishes loading', async () => {
     const search = deferred<Listing[]>();
     api.list.mockResolvedValueOnce([]).mockReturnValueOnce(search.promise);

@@ -213,6 +213,7 @@ function ListingAppContent() {
   const [listings, setListings] = useState<Listing[]>([]);
   const [dataSource, setDataSource] = useState<DataSource>('loading');
   const [loading, setLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [detailImageIndex, setDetailImageIndex] = useState(0);
@@ -223,7 +224,7 @@ function ListingAppContent() {
   const [savedLoading, setSavedLoading] = useState(false);
   const [savedError, setSavedError] = useState('');
   const savedRequestSequence = useRef(0);
-  const listingRequestSequence = useRef(0);
+  const pendingSearch = useRef<{ filters: ListingFilters } | null>(null);
   const detailRequestSequence = useRef(0);
   const detailReturnScreenRef = useRef<Screen>('list');
 
@@ -271,16 +272,18 @@ function ListingAppContent() {
   }, [token, loadSavedListings]);
 
   const loadListings = useCallback(async (nextFilters: ListingFilters) => {
-    const requestSequence = ++listingRequestSequence.current;
+    // A retry with identical filters must still supersede the previous request.
+    const request = { filters: nextFilters };
+    pendingSearch.current = request;
     setLoading(true);
     setErrorMessage('');
     try {
       const result = await publicListingApi.list(nextFilters);
-      if (requestSequence !== listingRequestSequence.current) return;
+      if (pendingSearch.current !== request) return;
       setListings(Array.isArray(result) ? result : []);
       setDataSource('api');
     } catch (error) {
-      if (requestSequence !== listingRequestSequence.current) return;
+      if (pendingSearch.current !== request) return;
       const localResults = filterListings(SAMPLE_LISTINGS, nextFilters);
       setListings(localResults);
       setDataSource('sample');
@@ -288,7 +291,10 @@ function ListingAppContent() {
         error instanceof Error ? error.message : 'Không kết nối được máy chủ. Đang dùng dữ liệu mẫu.',
       );
     } finally {
-      if (requestSequence === listingRequestSequence.current) setLoading(false);
+      if (pendingSearch.current === request) {
+        pendingSearch.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -328,7 +334,7 @@ function ListingAppContent() {
     setScreen('detail');
     if (dataSource === 'api' || returnTo === 'saved') {
       try {
-        setLoading(true);
+        setDetailLoading(true);
         const detail = await publicListingApi.detail(listing.id);
         if (requestSequence !== detailRequestSequence.current) return;
         setSelectedListing(detail);
@@ -338,11 +344,12 @@ function ListingAppContent() {
           setListings(current => current.filter(item => item.id !== listing.id));
           setSelectedListing(null);
           setScreen('unavailable');
+          if (pendingSearch.current) loadListings(pendingSearch.current.filters);
           return;
         }
         setErrorMessage('Không tải được thông tin chi tiết mới nhất. Đang hiển thị dữ liệu trong danh sách.');
       } finally {
-        if (requestSequence === detailRequestSequence.current) setLoading(false);
+        if (requestSequence === detailRequestSequence.current) setDetailLoading(false);
       }
     }
   }
@@ -505,10 +512,15 @@ function ListingAppContent() {
           listing={selectedListing}
           imageIndex={detailImageIndex}
           onImageIndex={setDetailImageIndex}
-          onBack={() => { detailRequestSequence.current += 1; setErrorMessage(''); setScreen(detailReturnScreen); }}
+          onBack={() => {
+            detailRequestSequence.current += 1;
+            setDetailLoading(false);
+            setErrorMessage('');
+            setScreen(detailReturnScreen);
+          }}
           topInset={insets.top}
           bottomInset={insets.bottom}
-          loading={loading}
+          loading={detailLoading}
           saved={savedIds.has(selectedListing.id)}
           saving={savingIds.has(selectedListing.id)}
           onToggleSave={() => toggleSaved(selectedListing)}
