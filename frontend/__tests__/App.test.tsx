@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Switch, Text, TextInput } from 'react-native';
+import { Alert, Image, Switch, Text, TextInput } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { launchImageLibrary } from 'react-native-image-picker';
 import AuthScreen from '../src/auth/AuthScreen';
@@ -295,7 +295,11 @@ async function renderViewingForm(
     maxOccupants: number;
     petsAllowed: boolean;
   },
-  callbacks: { onBack?: jest.Mock; onExpired?: jest.Mock } = {},
+  callbacks: {
+    onBack?: jest.Mock;
+    onExpired?: jest.Mock;
+    onOpenMyRequests?: jest.Mock;
+  } = {},
 ) {
   const onBack = callbacks.onBack ?? jest.fn();
   const onExpired = callbacks.onExpired ?? jest.fn();
@@ -307,6 +311,7 @@ async function renderViewingForm(
         listing={listing}
         onBack={onBack}
         onExpired={onExpired}
+        onOpenMyRequests={callbacks.onOpenMyRequests}
       />,
     );
   });
@@ -508,5 +513,185 @@ test('displays backend rejection reasons for closed listing, changed pet policy,
     expect(onExpired).toHaveBeenCalledTimes(1);
   } finally {
     await ReactTestRenderer.act(() => formView.unmount());
+  }
+});
+
+test('shows Xem yêu cầu của tôi on viewing confirmation when onOpenMyRequests is provided', async () => {
+  const listing = {
+    id: 'listing-confirm-link',
+    title: 'Phòng có nút xem yêu cầu',
+    provinceCity: 'Hà Nội',
+    wardCommune: 'Đống Đa',
+    maxOccupants: 2,
+    petsAllowed: true,
+  };
+  const future = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000);
+  const date = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}`;
+  const time = `${String(future.getHours()).padStart(2, '0')}:${String(future.getMinutes()).padStart(2, '0')}`;
+  const onOpenMyRequests = jest.fn();
+  fetchMock.mockResolvedValueOnce(
+    response(
+      {
+        id: 'request-confirm-link',
+        listingId: listing.id,
+        requesterId: user.id,
+        preferredAt: future.toISOString(),
+        occupantCount: 1,
+        hasPets: false,
+        note: '',
+        status: 'PENDING',
+        createdAt: future.toISOString(),
+      },
+      '',
+      201,
+    ),
+  );
+
+  const { formView, input, pressable } = await renderViewingForm(listing, {
+    onOpenMyRequests,
+  });
+  try {
+    await ReactTestRenderer.act(() => {
+      input('Ngày xem')!.props.onChangeText(date);
+      input('Giờ xem')!.props.onChangeText(time);
+    });
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+    await ReactTestRenderer.act(() =>
+      pressable('Xem yêu cầu của tôi')!.props.onPress(),
+    );
+    expect(onOpenMyRequests).toHaveBeenCalledTimes(1);
+  } finally {
+    await ReactTestRenderer.act(() => formView.unmount());
+  }
+});
+
+test('owner manages received viewing requests on published and closed listings', async () => {
+  const alertSpy = jest
+    .spyOn(Alert, 'alert')
+    .mockImplementation((_title, _message, buttons) => {
+      buttons?.[1]?.onPress?.();
+    });
+  const openListing = {
+    id: 'listing-open',
+    title: 'Phòng đang mở',
+    wardCommune: 'Cầu Giấy',
+    provinceCity: 'Hà Nội',
+    monthlyRent: 2500000,
+    areaM2: 22,
+    maxOccupants: 2,
+    furnished: true,
+    petsAllowed: true,
+    photos: [],
+    status: 'PUBLISHED',
+  };
+  const closedListing = {
+    ...openListing,
+    id: 'listing-closed',
+    title: 'Phòng đã đóng',
+    status: 'CLOSED',
+  };
+  const openRequest = {
+    id: 'req-open',
+    listingId: openListing.id,
+    requesterId: 'user-b',
+    requesterName: 'Bình',
+    listingTitle: openListing.title,
+    listingStatus: 'PUBLISHED',
+    preferredAt: '2027-01-12T09:00:00Z',
+    occupantCount: 1,
+    hasPets: false,
+    note: 'Xem buổi sáng',
+    status: 'PENDING',
+    createdAt: '2026-12-21T10:00:00Z',
+    updatedAt: '2026-12-21T10:00:00Z',
+  };
+  const closedRequest = {
+    ...openRequest,
+    id: 'req-closed',
+    listingId: closedListing.id,
+    requesterName: 'Chi',
+    listingTitle: closedListing.title,
+    listingStatus: 'CLOSED',
+  };
+
+  fetchMock
+    .mockResolvedValueOnce(response({ accessToken: 'owner-token' }))
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(
+      response({ items: [openListing, closedListing], page: 0, totalPages: 1 }),
+    )
+    .mockResolvedValueOnce(
+      response({ items: [openRequest], page: 0, totalPages: 1 }),
+    )
+    .mockResolvedValueOnce(response({ ...openRequest, status: 'ACCEPTED' }))
+    .mockResolvedValueOnce(
+      response({ items: [closedRequest], page: 0, totalPages: 1 }),
+    )
+    .mockResolvedValueOnce(response({ ...closedRequest, status: 'REJECTED' }));
+
+  try {
+    await ReactTestRenderer.act(() => {
+      field('Email').props.onChangeText('anna@example.test');
+      field('Mật khẩu').props.onChangeText('test-password');
+    });
+    await ReactTestRenderer.act(async () => button('Đăng nhập').props.onPress());
+    await ReactTestRenderer.act(async () =>
+      button('Tin của tôi').props.onPress(),
+    );
+
+    const requestButtons = view.root.findAll(
+      item =>
+        item.props.accessibilityLabel === 'Yêu cầu nhận được' &&
+        typeof item.props.onPress === 'function',
+    );
+    expect(requestButtons).toHaveLength(2);
+
+    // Published listing: accept pending request
+    await ReactTestRenderer.act(async () => requestButtons[0].props.onPress());
+    expect(texts()).toContain('Bình');
+    expect(texts()).toContain('Đang chờ');
+    expect(button('Chấp nhận')).toBeDefined();
+    expect(button('Từ chối')).toBeDefined();
+
+    await ReactTestRenderer.act(async () => button('Chấp nhận').props.onPress());
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/api\/v1\/viewing-requests\/req-open\/status$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer owner-token',
+        }),
+        body: JSON.stringify({ status: 'ACCEPTED' }),
+      }),
+    );
+    expect(texts()).toContain('Đã chấp nhận');
+
+    // Back to Tin của tôi and open Closed listing: hide Chấp nhận, allow Từ chối
+    await ReactTestRenderer.act(() => button('Quay lại').props.onPress());
+    const requestButtonsAgain = view.root.findAll(
+      item =>
+        item.props.accessibilityLabel === 'Yêu cầu nhận được' &&
+        typeof item.props.onPress === 'function',
+    );
+    await ReactTestRenderer.act(async () =>
+      requestButtonsAgain[1].props.onPress(),
+    );
+    expect(texts()).toContain('Chi');
+    expect(button('Chấp nhận')).toBeUndefined();
+    expect(button('Từ chối')).toBeDefined();
+
+    await ReactTestRenderer.act(async () => button('Từ chối').props.onPress());
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/api\/v1\/viewing-requests\/req-closed\/status$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'REJECTED' }),
+      }),
+    );
+    expect(texts()).toContain('Đã từ chối');
+  } finally {
+    alertSpy.mockRestore();
   }
 });

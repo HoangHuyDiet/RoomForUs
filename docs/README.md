@@ -216,7 +216,7 @@ Tất cả đường dẫn trong bảng đều bắt đầu sau prefix `/api/v1`
 - **Listing** gồm dữ liệu `ListingInput` cùng `id`, `ownerId`, `status`, `createdAt`, `updatedAt`. Danh sách ảnh trả theo `sortOrder`. Backend kiểm tra độ dài theo schema và quy tắc BR-03.
 - **Bộ lọc tin** gồm `provinceCity`, `wardCommune`, `minRent`, `maxRent`, `occupantCount`, `hasPets`. Tất cả tùy chọn. So khớp khu vực bằng giá trị chuẩn hóa đầu vào, giá lọc theo khoảng bao gồm hai đầu và kiểm tra `minRent ≤ maxRent`. Khi `hasPets=true`, lọc ra tin cho phép thú cưng. `false` hoặc bỏ trống thì không áp dụng điều kiện thú cưng.
 - **SavedListing** gồm `listing` và `savedAt`. Nếu tin đã đóng, app hiển thị trạng thái và cho bỏ lưu.
-- **ViewingRequestInput** gồm `preferredAt`, `occupantCount`, `hasPets` và `note` tùy chọn. **ViewingRequest** gồm các trường này cùng `id`, `listingId`, `requesterId`, `status`, `createdAt`, `updatedAt`. Quy tắc kiểm tra xem BR-06 đến BR-09.
+- **ViewingRequestInput** gồm `preferredAt`, `occupantCount`, `hasPets` và `note` tùy chọn. **ViewingRequest** gồm các trường này cùng `id`, `listingId`, `requesterId`, `status`, `createdAt`, `updatedAt` và các trường hiển thị chỉ đọc `listingTitle`, `listingStatus`, `requesterName`. Quy tắc kiểm tra xem BR-06 đến BR-09.
 
 Ví dụ gửi yêu cầu xem phòng:
 

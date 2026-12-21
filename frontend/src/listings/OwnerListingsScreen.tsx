@@ -19,6 +19,7 @@ import { authApi } from '../auth/api';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { listingApi, listingImageSource } from './api';
 import type { Listing, ListingInput, ListingStatus } from './api';
+import ReceivedViewingRequestsScreen from './ReceivedViewingRequestsScreen';
 
 type Props = { token: string; onBack: () => void; onExpired: () => void };
 type Form = Omit<
@@ -152,6 +153,7 @@ export default function OwnerListingsScreen({
   const [editor, setEditor] = useState<{ id?: string; form: Form } | null>(
     null,
   );
+  const [requestsListing, setRequestsListing] = useState<Listing | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [uploadError, setUploadError] = useState('');
@@ -229,6 +231,7 @@ export default function OwnerListingsScreen({
   }
 
   useEffect(() => {
+    if (requestsListing) return;
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
@@ -362,6 +365,17 @@ export default function OwnerListingsScreen({
     } else {
       change();
     }
+  }
+
+  if (requestsListing) {
+    return (
+      <ReceivedViewingRequestsScreen
+        token={token}
+        listing={requestsListing}
+        onBack={() => setRequestsListing(null)}
+        onExpired={onExpired}
+      />
+    );
   }
 
   return (
@@ -498,30 +512,40 @@ export default function OwnerListingsScreen({
                 <Text style={styles.muted}>
                   {listing.wardCommune}, {listing.provinceCity}
                 </Text>
-                {listing.status !== 'CLOSED' ? (
-                  <View style={styles.actions}>
+                <View style={styles.actions}>
+                  {listing.status !== 'CLOSED' ? (
+                    <>
+                      <Action
+                        label="Sửa tin"
+                        plain
+                        disabled={busy}
+                        onPress={() => open(listing)}
+                      />
+                      <Action
+                        label={
+                          listing.status === 'DRAFT'
+                            ? 'Đăng công khai'
+                            : 'Đóng tin'
+                        }
+                        disabled={busy}
+                        onPress={() =>
+                          changeStatus(
+                            listing,
+                            listing.status === 'DRAFT' ? 'PUBLISHED' : 'CLOSED',
+                          )
+                        }
+                      />
+                    </>
+                  ) : null}
+                  {listing.status !== 'DRAFT' ? (
                     <Action
-                      label="Sửa tin"
+                      label="Yêu cầu nhận được"
                       plain
                       disabled={busy}
-                      onPress={() => open(listing)}
+                      onPress={() => setRequestsListing(listing)}
                     />
-                    <Action
-                      label={
-                        listing.status === 'DRAFT'
-                          ? 'Đăng công khai'
-                          : 'Đóng tin'
-                      }
-                      disabled={busy}
-                      onPress={() =>
-                        changeStatus(
-                          listing,
-                          listing.status === 'DRAFT' ? 'PUBLISHED' : 'CLOSED',
-                        )
-                      }
-                    />
-                  </View>
-                ) : null}
+                  ) : null}
+                </View>
               </View>
             ))}
             {nextPage !== null ? (

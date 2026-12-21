@@ -24,7 +24,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BaseException.class)
     public ResponseEntity<ResponseGeneral<Void>> handleBusinessError(BaseException exception, Locale locale) {
-        return response(exception.getErrorCode(), locale);
+        return response(exception.getErrorCode(), exception.getMessageKey(), locale);
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
@@ -40,7 +40,11 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ResponseGeneral<Void>> response(ErrorCode error, Locale locale) {
+        return response(error, error.getMessageKey(), locale);
+    }
+
+    private ResponseEntity<ResponseGeneral<Void>> response(ErrorCode error, String messageKey, Locale locale) {
         return ResponseEntity.status(error.getStatus())
-                .body(ResponseGeneral.error(error.name(), messages.getMessage(error.getMessageKey(), locale)));
+                .body(ResponseGeneral.error(error.name(), messages.getMessage(messageKey, locale)));
     }
 }

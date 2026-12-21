@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Text, TextInput } from 'react-native';
+import { Alert, Image, Text, TextInput } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { ApiError } from '../src/api/client';
 import AuthScreen from '../src/auth/AuthScreen';
@@ -19,7 +19,12 @@ jest.mock('../src/listings/savedApi', () => ({
   savedListingApi: { list: jest.fn(), save: jest.fn(), remove: jest.fn() },
 }));
 jest.mock('../src/listings/viewingApi', () => ({
-  viewingApi: { create: jest.fn() },
+  viewingApi: {
+    create: jest.fn(),
+    mine: jest.fn(),
+    forListing: jest.fn(),
+    updateStatus: jest.fn(),
+  },
 }));
 jest.mock('../src/auth/sessionStorage', () => ({
   authSessionStorage: {
@@ -85,6 +90,16 @@ describe('public listing screens', () => {
     saved.save.mockReset();
     saved.remove.mockReset();
     viewing.create.mockReset();
+    viewing.mine.mockReset();
+    viewing.forListing.mockReset();
+    viewing.updateStatus.mockReset();
+    viewing.mine.mockResolvedValue({
+      items: [],
+      page: 0,
+      size: 20,
+      totalElements: 0,
+      totalPages: 0,
+    });
     storage.getToken.mockReset();
     storage.saveToken.mockReset();
     storage.clear.mockReset();
@@ -473,5 +488,145 @@ describe('public listing screens', () => {
     await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
     await press('Đăng nhập');
     expect(tree.root.findByType(AuthScreen)).toBeDefined();
+  });
+
+  it('shows sign-in prompt on Yêu cầu tab when logged out and opens requests after sign-in', async () => {
+    api.list.mockResolvedValue([]);
+    viewing.mine.mockResolvedValueOnce({
+      items: [],
+      page: 0,
+      size: 20,
+      totalElements: 0,
+      totalPages: 0,
+    });
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Yêu cầu');
+    expect(visibleText(tree)).toContain('Đăng nhập để xem yêu cầu của bạn');
+
+    await press('Đăng nhập');
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.externalNotice).toBe('Đăng nhập để xem yêu cầu của bạn.');
+
+    await act(async () => {
+      auth.props.onSessionTokenChange('token-req');
+    });
+    expect(viewing.mine).toHaveBeenCalledWith('token-req', 0);
+    expect(visibleText(tree)).toContain('Yêu cầu của tôi');
+    expect(visibleText(tree)).toContain('Bạn chưa gửi yêu cầu xem phòng nào.');
+  });
+
+  it('reloads updated status and cancels a pending request from Yêu cầu tab', async () => {
+    const alertSpy = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) => {
+        buttons?.[1]?.onPress?.();
+      });
+    const acceptedCandidate = {
+      id: 'req-1',
+      listingId: 'listing-1',
+      listingTitle: 'Phòng gần trường',
+      listingStatus: 'PUBLISHED' as const,
+      requesterId: 'user-1',
+      requesterName: 'An',
+      preferredAt: '2027-01-15T09:00:00Z',
+      occupantCount: 1,
+      hasPets: false,
+      note: 'Xem sáng',
+      status: 'PENDING' as const,
+      createdAt: '2026-12-21T10:00:00Z',
+      updatedAt: '2026-12-21T10:00:00Z',
+    };
+    const cancelCandidate = {
+      ...acceptedCandidate,
+      id: 'req-2',
+      listingId: 'listing-2',
+      listingTitle: 'Studio ban công',
+      note: '',
+    };
+    storage.getToken.mockResolvedValue('token-seeker');
+    api.list.mockResolvedValue([]);
+    viewing.mine
+      .mockResolvedValueOnce({
+        items: [acceptedCandidate],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [{ ...acceptedCandidate, status: 'ACCEPTED' }, cancelCandidate],
+        page: 0,
+        size: 20,
+        totalElements: 2,
+        totalPages: 1,
+      });
+    viewing.updateStatus.mockResolvedValueOnce({
+      ...cancelCandidate,
+      status: 'CANCELLED',
+    });
+
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Yêu cầu');
+      expect(visibleText(tree)).toContain('Phòng gần trường');
+      expect(visibleText(tree)).toContain('Đang chờ');
+
+      await press('Làm mới');
+      expect(viewing.mine).toHaveBeenCalledTimes(2);
+      expect(visibleText(tree)).toContain('Đã chấp nhận');
+      expect(visibleText(tree)).toContain('Studio ban công');
+
+      await press('Hủy yêu cầu');
+      expect(viewing.updateStatus).toHaveBeenCalledWith(
+        'token-seeker',
+        'req-2',
+        'CANCELLED',
+      );
+      expect(visibleText(tree)).toContain('Đã hủy');
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  it('navigates from viewing request confirmation screen to Yêu cầu tab', async () => {
+    const listing = room('room-flow', 'Phòng chuyển sang Yêu cầu');
+    const created = {
+      id: 'req-flow',
+      listingId: listing.id,
+      listingTitle: listing.title,
+      listingStatus: 'PUBLISHED' as const,
+      requesterId: 'user-1',
+      requesterName: 'An',
+      preferredAt: '2027-01-10T09:00:00Z',
+      occupantCount: 1,
+      hasPets: false,
+      note: '',
+      status: 'PENDING' as const,
+      createdAt: '2026-12-21T10:00:00Z',
+      updatedAt: '2026-12-21T10:00:00Z',
+    };
+    storage.getToken.mockResolvedValue('session-token');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+    viewing.create.mockResolvedValueOnce(created);
+    viewing.mine.mockResolvedValueOnce({
+      items: [created],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      totalPages: 1,
+    });
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+    await press('Gửi yêu cầu xem');
+    expect(visibleText(tree)).toContain('Xem yêu cầu của tôi');
+
+    await press('Xem yêu cầu của tôi');
+    expect(viewing.mine).toHaveBeenCalledWith('session-token', 0);
+    expect(visibleText(tree)).toContain('Yêu cầu của tôi');
+    expect(visibleText(tree)).toContain(listing.title);
   });
 });

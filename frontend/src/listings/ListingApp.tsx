@@ -17,6 +17,7 @@ import { authSessionStorage } from '../auth/sessionStorage';
 import { useSavedListings } from './useSavedListings';
 import { publicListingApi } from './publicApi';
 import { SAMPLE_LISTINGS } from './sampleListings';
+import MyViewingRequestsScreen from './MyViewingRequestsScreen';
 import ViewingRequestScreen from './ViewingRequestScreen';
 import {
   EMPTY_FILTERS,
@@ -42,7 +43,7 @@ const colors = {
 };
 
 
-type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'account' | 'viewingRequest';
+type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'requests' | 'account' | 'viewingRequest';
 type DataSource = 'loading' | 'api' | 'sample';
 
 function money(value: number) {
@@ -226,6 +227,7 @@ function ListingAppContent() {
   const pendingSearch = useRef<{ filters: ListingFilters } | null>(null);
   const detailRequestSequence = useRef(0);
   const pendingViewingAfterLogin = useRef(false);
+  const pendingRequestsAfterLogin = useRef(false);
   const selectedListingRef = useRef<Listing | null>(null);
 
   useEffect(() => {
@@ -238,15 +240,21 @@ function ListingAppContent() {
       setAccountNotice('');
       if (pendingViewingAfterLogin.current && selectedListingRef.current) {
         pendingViewingAfterLogin.current = false;
+        pendingRequestsAfterLogin.current = false;
         setScreen('viewingRequest');
+      } else if (pendingRequestsAfterLogin.current) {
+        pendingRequestsAfterLogin.current = false;
+        setScreen('requests');
       }
     } else {
       pendingViewingAfterLogin.current = false;
+      pendingRequestsAfterLogin.current = false;
     }
   }, [changeSession]);
 
   const handleViewingExpired = useCallback(() => {
     pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = false;
     authSessionStorage.clear().catch(() => undefined);
     changeSession(null);
     setAccountNotice('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
@@ -309,26 +317,44 @@ function ListingAppContent() {
 
   function openSearchTab() {
     pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = false;
     setAccountNotice('');
     setScreen('list');
   }
 
   function openAccountTab() {
     pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = false;
     setAccountNotice('');
     setScreen('account');
   }
 
   function openSaved() {
     pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = false;
     setAccountNotice('');
     setScreen('saved');
     refreshSaved();
   }
 
+  function openRequestsTab() {
+    pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = false;
+    setAccountNotice('');
+    setScreen('requests');
+  }
+
+  function openSignInForRequests() {
+    pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = true;
+    setAccountNotice('Đăng nhập để xem yêu cầu của bạn.');
+    setScreen('account');
+  }
+
   function openViewingRequest() {
     if (!selectedListing) return;
     if (!token) {
+      pendingRequestsAfterLogin.current = false;
       pendingViewingAfterLogin.current = true;
       setAccountNotice('Đăng nhập để gửi yêu cầu xem phòng.');
       setScreen('account');
@@ -397,7 +423,7 @@ function ListingAppContent() {
   }
 
   const filteredSamples = dataSource === 'sample';
-  const showBottomBar = screen === 'list' || screen === 'saved' || screen === 'account';
+  const showBottomBar = screen === 'list' || screen === 'saved' || screen === 'requests' || screen === 'account';
 
   return (
     <View style={styles.app}>
@@ -498,7 +524,7 @@ function ListingAppContent() {
             )}
             <View style={styles.listEndSpace} />
           </ScrollView>
-          {showBottomBar && <BottomBar active="search" onSearch={openSearchTab} onSaved={openSaved} onAccount={openAccountTab} bottomInset={insets.bottom} />}
+          {showBottomBar && <BottomBar active="search" onSearch={openSearchTab} onSaved={openSaved} onRequests={openRequestsTab} onAccount={openAccountTab} bottomInset={insets.bottom} />}
         </>
       ) : null}
 
@@ -555,6 +581,7 @@ function ListingAppContent() {
           listing={selectedListing}
           onBack={() => setScreen('detail')}
           onExpired={handleViewingExpired}
+          onOpenMyRequests={openRequestsTab}
           topInset={insets.top}
           bottomInset={insets.bottom}
         />
@@ -581,9 +608,36 @@ function ListingAppContent() {
           onToggleSave={listing => toggleSaved(listing)}
           onRetry={refreshSaved}
           onSearch={openSearchTab}
+          onRequests={openRequestsTab}
           topInset={insets.top}
           bottomInset={insets.bottom}
         />
+      ) : null}
+
+      {screen === 'requests' ? (
+        <View style={styles.flex}>
+          {token ? (
+            <MyViewingRequestsScreen
+              token={token}
+              onExpired={handleViewingExpired}
+              topInset={insets.top}
+              bottomInset={0}
+            />
+          ) : (
+            <ScrollView contentContainerStyle={[styles.savedContent, { paddingTop: Math.max(insets.top, 10) + 8 }]}>
+              <Text style={styles.eyebrow}>THEO DÕI HẸN XEM</Text>
+              <Text accessibilityRole="header" style={styles.savedTitle}>Yêu cầu của tôi</Text>
+              <Text style={styles.heroSub}>Đăng nhập để theo dõi lịch hẹn xem phòng của bạn.</Text>
+              <View style={styles.savedEmpty}>
+                <Text style={styles.savedEmptyGlyph}>◷</Text>
+                <Text style={styles.emptyTitle}>Đăng nhập để xem yêu cầu của bạn</Text>
+                <Text style={styles.emptyText}>Theo dõi trạng thái chấp nhận, từ chối hoặc hủy lịch hẹn đang chờ.</Text>
+                <ActionButton label="Đăng nhập" onPress={openSignInForRequests} />
+              </View>
+            </ScrollView>
+          )}
+          <BottomBar active="requests" onSearch={openSearchTab} onSaved={openSaved} onRequests={openRequestsTab} onAccount={openAccountTab} bottomInset={insets.bottom} />
+        </View>
       ) : null}
 
       {screen === 'account' ? (
@@ -598,7 +652,7 @@ function ListingAppContent() {
               externalNotice={accountNotice}
             />
           </View>
-          {showBottomBar && <BottomBar active="account" onSearch={openSearchTab} onSaved={openSaved} onAccount={openAccountTab} bottomInset={insets.bottom} />}
+          {showBottomBar && <BottomBar active="account" onSearch={openSearchTab} onSaved={openSaved} onRequests={openRequestsTab} onAccount={openAccountTab} bottomInset={insets.bottom} />}
         </>
       ) : null}
     </View>
@@ -636,6 +690,7 @@ function SavedScreen({
   onToggleSave,
   onRetry,
   onSearch,
+  onRequests,
   topInset,
   bottomInset,
 }: {
@@ -650,6 +705,7 @@ function SavedScreen({
   onToggleSave: (listing: ListingSummary) => void;
   onRetry: () => void;
   onSearch: () => void;
+  onRequests: () => void;
   topInset: number;
   bottomInset: number;
 }) {
@@ -693,7 +749,7 @@ function SavedScreen({
           </View>
         )}
       </ScrollView>
-      <BottomBar active="saved" onSearch={onSearch} onSaved={onRetry} onAccount={onSignIn} bottomInset={bottomInset} />
+      <BottomBar active="saved" onSearch={onSearch} onSaved={onRetry} onRequests={onRequests} onAccount={onSignIn} bottomInset={bottomInset} />
     </View>
   );
 }
@@ -931,12 +987,14 @@ function BottomBar({
   active,
   onSearch,
   onSaved,
+  onRequests,
   onAccount,
   bottomInset,
 }: {
-  active: 'search' | 'saved' | 'account';
+  active: 'search' | 'saved' | 'requests' | 'account';
   onSearch: () => void;
   onSaved: () => void;
+  onRequests: () => void;
   onAccount: () => void;
   bottomInset: number;
 }) {
@@ -949,6 +1007,10 @@ function BottomBar({
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'saved' && styles.tabActive]}>{active === 'saved' ? '♥' : '♡'}</Text>
         <Text style={[styles.tabLabel, active === 'saved' && styles.tabActive]}>Đã lưu</Text>
+      </Pressable>
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'requests' }} onPress={onRequests} style={styles.tabButton}>
+        <Text style={[styles.tabGlyph, active === 'requests' && styles.tabActive]}>◷</Text>
+        <Text style={[styles.tabLabel, active === 'requests' && styles.tabActive]}>Yêu cầu</Text>
       </Pressable>
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'account' }} onPress={onAccount} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'account' && styles.tabActive]}>◯</Text>

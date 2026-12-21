@@ -1,6 +1,8 @@
 package com.olhub.roomforus.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -158,11 +160,247 @@ class ViewingRequestFlowTest {
     void unauthenticatedRequestIsUnauthorized() throws Exception {
         UUID ownerId = userId();
         Listing listing = listing(ownerId, Listing.Status.PUBLISHED, 2, true);
+        UUID requesterId = userId();
+        ViewingRequest pending = viewingRequest(listing.getId(), requesterId, ViewingRequest.Status.PENDING);
 
         http.perform(post("/api/v1/listings/" + listing.getId() + "/viewing-requests")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validInput(Instant.now().plus(1, ChronoUnit.DAYS), 1, false)))
                 .andExpect(status().isUnauthorized());
+
+        http.perform(get("/api/v1/me/viewing-requests"))
+                .andExpect(status().isUnauthorized());
+
+        http.perform(get("/api/v1/listings/" + listing.getId() + "/viewing-requests"))
+                .andExpect(status().isUnauthorized());
+
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void ownerAcceptsAndRequesterSeesUpdatedStatusOnReload() throws Exception {
+        UUID ownerId = userId("Chủ phòng A");
+        Listing listing = listing(ownerId, Listing.Status.PUBLISHED, 3, true);
+        UUID requesterId = userId("Người tìm phòng B");
+
+        String createdBody = http.perform(post("/api/v1/listings/" + listing.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInput(Instant.now().plus(2, ChronoUnit.DAYS), 2, false)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.listingTitle").value("Phòng test"))
+                .andExpect(jsonPath("$.data.requesterName").value("Người tìm phòng B"))
+                .andReturn().getResponse().getContentAsString();
+        UUID requestId = UUID.fromString(json.readTree(createdBody).path("data").path("id").asText());
+
+        http.perform(get("/api/v1/listings/" + listing.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(ownerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value(requestId.toString()))
+                .andExpect(jsonPath("$.data.items[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.data.items[0].requesterName").value("Người tìm phòng B"));
+
+        http.perform(patch("/api/v1/viewing-requests/" + requestId + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.data.updatedAt").isNotEmpty());
+
+        http.perform(get("/api/v1/me/viewing-requests")
+                        .header("Authorization", bearer(requesterId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.items[0].id").value(requestId.toString()))
+                .andExpect(jsonPath("$.data.items[0].status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.data.items[0].listingTitle").value("Phòng test"))
+                .andExpect(jsonPath("$.data.items[0].listingStatus").value("PUBLISHED"));
+    }
+
+    @Test
+    void enforcesOwnerAndRequesterPermissions() throws Exception {
+        UUID ownerId = userId("Chủ phòng");
+        Listing listing = listing(ownerId, Listing.Status.PUBLISHED, 2, true);
+        UUID requesterId = userId("Người gửi");
+        UUID outsiderId = userId("Người ngoài");
+        ViewingRequest pending = viewingRequest(listing.getId(), requesterId, ViewingRequest.Status.PENDING);
+
+        // Non-owner cannot list received requests for the listing
+        http.perform(get("/api/v1/listings/" + listing.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(requesterId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        http.perform(get("/api/v1/listings/" + listing.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(outsiderId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // Requester cannot accept or reject
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"REJECTED\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // Owner cannot cancel requester's request
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // Third party cannot accept, reject, or cancel
+        for (String target : new String[] {"ACCEPTED", "REJECTED", "CANCELLED"}) {
+            http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                            .header("Authorization", bearer(outsiderId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"" + target + "\"}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+
+        // Other user's /me/viewing-requests is isolated
+        http.perform(get("/api/v1/me/viewing-requests")
+                        .header("Authorization", bearer(outsiderId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+    }
+
+    @Test
+    void requesterCancelsPendingAndTerminalStatesCannotTransition() throws Exception {
+        UUID ownerId = userId("Chủ phòng");
+        Listing listing = listing(ownerId, Listing.Status.PUBLISHED, 2, true);
+        UUID requesterId = userId("Người gửi");
+        ViewingRequest pending = viewingRequest(listing.getId(), requesterId, ViewingRequest.Status.PENDING);
+
+        // Requester cancels pending request
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"));
+
+        // Terminal CANCELLED cannot be accepted or rejected by owner or cancelled again
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"REJECTED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+
+        // Requester cannot cancel an already ACCEPTED request
+        ViewingRequest accepted = viewingRequest(listing.getId(), requesterId, ViewingRequest.Status.ACCEPTED);
+        http.perform(patch("/api/v1/viewing-requests/" + accepted.getId() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+
+        // Invalid body & not found
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"PENDING\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        http.perform(patch("/api/v1/viewing-requests/" + UUID.randomUUID() + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("VIEWING_REQUEST_NOT_FOUND"));
+    }
+
+    @Test
+    void closedListingBlocksAcceptButAllowsRejectCancelAndHistory() throws Exception {
+        UUID ownerId = userId("Chủ phòng");
+        Listing closed = listing(ownerId, Listing.Status.CLOSED, 2, true);
+        UUID requesterId = userId("Người gửi");
+        ViewingRequest toReject = viewingRequest(closed.getId(), requesterId, ViewingRequest.Status.PENDING);
+        ViewingRequest toCancel = viewingRequest(closed.getId(), requesterId, ViewingRequest.Status.PENDING);
+
+        // History remains readable for owner
+        http.perform(get("/api/v1/listings/" + closed.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(ownerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));
+
+        // Accepting on a CLOSED listing returns 409 LISTING_NOT_OPEN
+        http.perform(patch("/api/v1/viewing-requests/" + toReject.getId() + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("LISTING_NOT_OPEN"));
+
+        // Owner can still REJECT on a CLOSED listing
+        http.perform(patch("/api/v1/viewing-requests/" + toReject.getId() + "/status")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"REJECTED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REJECTED"));
+
+        // Requester can still CANCEL on a CLOSED listing
+        http.perform(patch("/api/v1/viewing-requests/" + toCancel.getId() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"));
+    }
+
+    @Test
+    void validatesPaginationAndMissingListingForViewingLists() throws Exception {
+        UUID userId = userId();
+
+        http.perform(get("/api/v1/me/viewing-requests?page=-1")
+                        .header("Authorization", bearer(userId)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        http.perform(get("/api/v1/me/viewing-requests?size=51")
+                        .header("Authorization", bearer(userId)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        http.perform(get("/api/v1/listings/" + UUID.randomUUID() + "/viewing-requests")
+                        .header("Authorization", bearer(userId)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("LISTING_NOT_FOUND"));
     }
 
     private String validInput(Instant preferredAt, int occupants, boolean hasPets) {
@@ -188,9 +426,25 @@ class ViewingRequestFlowTest {
         return listings.saveAndFlush(listing);
     }
 
+    private ViewingRequest viewingRequest(UUID listingId, UUID requesterId, ViewingRequest.Status status) {
+        ViewingRequest request = new ViewingRequest();
+        request.setListingId(listingId);
+        request.setRequesterId(requesterId);
+        request.setPreferredAt(Instant.now().plus(1, ChronoUnit.DAYS));
+        request.setOccupantCount(1);
+        request.setHasPets(false);
+        request.setNote("Test");
+        request.setStatus(status);
+        return viewingRequests.saveAndFlush(request);
+    }
+
     private UUID userId() {
+        return userId("Test user");
+    }
+
+    private UUID userId(String fullName) {
         User user = new User();
-        user.setFullName("Test user");
+        user.setFullName(fullName);
         user.setEmail(UUID.randomUUID() + "@example.test");
         user.setPasswordHash("unused");
         return users.saveAndFlush(user).getId();

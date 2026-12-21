@@ -1,4 +1,16 @@
 import { request } from '../api/client';
+import type { ListingStatus } from './api';
+
+export type ViewingRequestStatus =
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+export type ViewingRequestActionStatus = Exclude<
+  ViewingRequestStatus,
+  'PENDING'
+>;
 
 export type ViewingRequestInput = {
   preferredAt: string;
@@ -11,8 +23,20 @@ export type ViewingRequest = ViewingRequestInput & {
   id: string;
   listingId: string;
   requesterId: string;
-  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED';
+  status: ViewingRequestStatus;
   createdAt: string;
+  updatedAt?: string;
+  listingTitle?: string | null;
+  listingStatus?: ListingStatus | null;
+  requesterName?: string | null;
+};
+
+export type ViewingRequestPage = {
+  items: ViewingRequest[];
+  page: number;
+  size?: number;
+  totalElements?: number;
+  totalPages: number;
 };
 
 export const viewingApi = {
@@ -24,5 +48,29 @@ export const viewingApi = {
         Authorization: 'Bearer ' + token,
       },
       body: JSON.stringify(input),
+    }),
+  mine: (token: string, page: number) =>
+    request<ViewingRequestPage>('/me/viewing-requests?page=' + page, {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  forListing: (token: string, listingId: string, page: number) =>
+    request<ViewingRequestPage>(
+      '/listings/' + listingId + '/viewing-requests?page=' + page,
+      {
+        headers: { Authorization: 'Bearer ' + token },
+      },
+    ),
+  updateStatus: (
+    token: string,
+    requestId: string,
+    status: ViewingRequestActionStatus,
+  ) =>
+    request<ViewingRequest>('/viewing-requests/' + requestId + '/status', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + token,
+      },
+      body: JSON.stringify({ status }),
     }),
 };
