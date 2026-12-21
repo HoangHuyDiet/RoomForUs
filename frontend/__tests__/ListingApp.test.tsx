@@ -1,0 +1,378 @@
+import React from 'react';
+import { Image, Text, TextInput } from 'react-native';
+import ReactTestRenderer, { act } from 'react-test-renderer';
+import { ApiError } from '../src/api/client';
+import AuthScreen from '../src/auth/AuthScreen';
+import ListingApp from '../src/listings/ListingApp';
+import { publicListingApi } from '../src/listings/publicApi';
+import { savedListingApi } from '../src/listings/savedApi';
+import { authSessionStorage } from '../src/auth/sessionStorage';
+import type { Listing } from '../src/listings/types';
+
+jest.mock('../src/auth/AuthScreen', () => ({ __esModule: true, default: () => null }));
+jest.mock('../src/listings/publicApi', () => ({
+  publicListingApi: { list: jest.fn(), detail: jest.fn() },
+}));
+jest.mock('../src/listings/savedApi', () => ({
+  isUnauthorized: (error: { status?: number }) => error.status === 401,
+  savedListingApi: { list: jest.fn(), save: jest.fn(), remove: jest.fn() },
+}));
+jest.mock('../src/auth/sessionStorage', () => ({
+  authSessionStorage: {
+    getToken: jest.fn().mockResolvedValue(null),
+    saveToken: jest.fn(),
+    clear: jest.fn(),
+  },
+}));
+jest.mock('react-native-safe-area-context', () => {
+  const { View: NativeView } = require('react-native');
+  return {
+    SafeAreaProvider: ({ children }: { children: React.ReactNode }) => <NativeView>{children}</NativeView>,
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  };
+});
+
+const room = (id: string, title: string): Listing => ({
+  id,
+  title,
+  description: 'Phòng có ban công.',
+  provinceCity: 'TP. Hồ Chí Minh',
+  wardCommune: 'Phường Linh Trung',
+  streetAddress: '12 đường số 8',
+  monthlyRent: 3_200_000,
+  areaM2: 25,
+  maxOccupants: 2,
+  furnished: true,
+  petsAllowed: false,
+  photoUrls: [],
+});
+
+function pressableWithText(text: string, tree: ReactTestRenderer.ReactTestRenderer) {
+  return tree.root.findAll(node => typeof node.props.onPress === 'function').find(node =>
+    node.findAllByType(Text).some(child => child.props.children === text),
+  );
+}
+
+function visibleText(tree: ReactTestRenderer.ReactTestRenderer) {
+  return tree.root.findAllByType(Text).map(node => String(node.props.children)).join(' ');
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('public listing screens', () => {
+  let tree: ReactTestRenderer.ReactTestRenderer;
+  const api = jest.mocked(publicListingApi);
+  const saved = jest.mocked(savedListingApi);
+  const storage = jest.mocked(authSessionStorage);
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    storage.clear.mockResolvedValue(undefined);
+    saved.list.mockResolvedValue([]);
+    storage.getToken.mockResolvedValue(null);
+  });
+
+  afterEach(() => act(() => tree?.unmount()));
+
+  async function press(text: string) {
+    await act(async () => { pressableWithText(text, tree)!.props.onPress(); });
+  }
+
+  async function switchAccount(token: string) {
+    await press('Tài khoản');
+    await act(async () => {
+      tree.root.findByType(AuthScreen).props.onSessionTokenChange(token);
+    });
+  }
+
+  function tapHeart(label: string) {
+    act(() => {
+      tree.root.findByProps({ accessibilityLabel: label }).props.onPress({ stopPropagation: jest.fn() });
+    });
+  }
+
+  it.each(['save', 'remove'] as const)('ignores a late %s after changing accounts', async operation => {
+    const listing = room('a', 'Phòng đang thao tác');
+    const pending = deferred<null>();
+    const removing = operation === 'remove';
+    storage.getToken.mockResolvedValue('A');
+    api.list.mockResolvedValue([listing]);
+    saved.list.mockResolvedValue(removing ? [listing] : []);
+    saved[operation].mockReturnValueOnce(pending.promise);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    tapHeart(removing ? 'Bỏ lưu phòng' : 'Lưu phòng');
+    expect(saved[operation]).toHaveBeenCalledWith('A', listing.id);
+
+    await switchAccount('B');
+    await press('Đã lưu');
+    expect(saved.list).toHaveBeenLastCalledWith('B');
+    await act(async () => { pending.resolve(null); });
+    expect(visibleText(tree).includes(listing.title)).toBe(removing);
+  });
+
+  it('ignores an old 401 and leaves the new account’s pending save disabled', async () => {
+    const listing = room('shared', 'Cùng một phòng');
+    const first = deferred<null>();
+    const second = deferred<null>();
+    storage.getToken.mockResolvedValue('A');
+    api.list.mockResolvedValue([listing]);
+    saved.save.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    tapHeart('Lưu phòng');
+    await switchAccount('B');
+    await press('Tìm phòng');
+    tapHeart('Lưu phòng');
+    expect(saved.save).toHaveBeenLastCalledWith('B', listing.id);
+    await act(async () => { first.reject(new ApiError('Expired A', 401)); });
+    expect(storage.clear).not.toHaveBeenCalled();
+    expect(tree.root.findByProps({ accessibilityLabel: 'Lưu phòng' }).props.disabled).toBe(true);
+    await act(async () => { second.resolve(null); });
+    expect(tree.root.findByProps({ accessibilityLabel: 'Bỏ lưu phòng' }).props.disabled).toBe(false);
+  });
+
+  it('refreshes saved rooms when the tab is reopened', async () => {
+    const listing = room('removed', 'Phòng vừa đóng');
+    storage.getToken.mockResolvedValue('A');
+    api.list.mockResolvedValue([]);
+    saved.list.mockResolvedValue([listing]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Đã lưu');
+    expect(visibleText(tree)).toContain(listing.title);
+    await press('Tìm phòng');
+    saved.list.mockResolvedValue([]);
+    await press('Đã lưu');
+    expect(visibleText(tree)).not.toContain(listing.title);
+    expect(visibleText(tree)).toContain('Chưa có phòng nào được lưu');
+  });
+
+  it('shows an unavailable state and removes only the closed room on return', async () => {
+    const listing = room('listing-1', 'Studio đã đóng');
+    const available = room('listing-2', 'Studio còn trống');
+    api.list.mockResolvedValue([listing, available]);
+    api.detail.mockRejectedValue(new ApiError('Not found', 404));
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<ListingApp />);
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    });
+    const listingCard = tree.root.findAll(node => typeof node.props.onPress === 'function').find(node =>
+      String(node.props.accessibilityLabel ?? '').includes(listing.title),
+    );
+    expect(listingCard).toBeDefined();
+
+    await act(async () => {
+      await listingCard!.props.onPress();
+    });
+
+    expect(visibleText(tree)).toContain('Tin này không còn khả dụng');
+    expect(visibleText(tree)).not.toContain(listing.title);
+
+    act(() => { pressableWithText('Quay lại danh sách', tree)!.props.onPress(); });
+    expect(visibleText(tree)).not.toContain(listing.title);
+    expect(visibleText(tree)).toContain(available.title);
+    expect(visibleText(tree)).toContain('1 phòng');
+  });
+
+  it('retries the active filter after a detail 404 and ignores the earlier search', async () => {
+    const closed = { ...room('closed', 'Phòng đã đóng'), monthlyRent: 2_500_000 };
+    const available = { ...room('open', 'Phòng mới'), monthlyRent: 2_800_000 };
+    const stale = deferred<Listing[]>();
+    const refreshed = deferred<Listing[]>();
+    api.list
+      .mockResolvedValueOnce([closed])
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(refreshed.promise);
+    api.detail.mockRejectedValueOnce(new ApiError('Not found', 404));
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<ListingApp />);
+    });
+    act(() => { pressableWithText('Tối đa 3 triệu', tree)!.props.onPress(); });
+    await act(async () => {
+      await pressableWithText(closed.title, tree)!.props.onPress();
+    });
+    expect(visibleText(tree)).toContain('Tin này không còn khả dụng');
+    act(() => { pressableWithText('Quay lại danh sách', tree)!.props.onPress(); });
+
+    await act(async () => {
+      stale.resolve([closed]);
+      await stale.promise;
+    });
+    expect(visibleText(tree)).not.toContain(closed.title);
+    expect(visibleText(tree)).toContain('Đang tải...');
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(api.list.mock.calls[2][0]).toEqual(api.list.mock.calls[1][0]);
+    expect(api.list.mock.calls[2][0].maxPrice).toBe('3000000');
+
+    await act(async () => {
+      refreshed.resolve([available]);
+      await refreshed.promise;
+    });
+    expect(visibleText(tree)).toContain(available.title);
+    expect(visibleText(tree)).toContain('1 phòng');
+    expect(visibleText(tree)).not.toContain(closed.title);
+  });
+
+  it('saves a room, restores it on restart and removes it for the signed-in account', async () => {
+    const listing = room('room-1', 'Studio gần trường');
+    storage.getToken.mockResolvedValue('session');
+    api.list.mockResolvedValue([listing]);
+    saved.list.mockResolvedValueOnce([]).mockResolvedValue([listing]);
+    saved.save.mockResolvedValueOnce(null);
+    saved.remove.mockResolvedValueOnce(null);
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await act(async () => {
+      tree.root.findByProps({ accessibilityLabel: 'Lưu phòng' }).props.onPress({ stopPropagation: jest.fn() });
+    });
+    expect(saved.save).toHaveBeenCalledWith('session', listing.id);
+    await act(async () => { pressableWithText('Đã lưu', tree)!.props.onPress(); });
+    expect(visibleText(tree)).toContain(listing.title);
+
+    act(() => tree.unmount());
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    expect(saved.list).toHaveBeenLastCalledWith('session');
+    await act(async () => { pressableWithText('Đã lưu', tree)!.props.onPress(); });
+    expect(visibleText(tree)).toContain(listing.title);
+    await act(async () => {
+      tree.root.findByProps({ accessibilityLabel: 'Bỏ lưu phòng' }).props.onPress({ stopPropagation: jest.fn() });
+    });
+    expect(saved.remove).toHaveBeenCalledWith('session', listing.id);
+    expect(visibleText(tree)).toContain('Chưa có phòng nào được lưu');
+  });
+
+  it('removes an unavailable room from both tabs without deleting the saved record', async () => {
+    const closed = room('closed', 'Tin hết phòng');
+    storage.getToken.mockResolvedValue('session');
+    api.list.mockResolvedValue([closed]);
+    saved.list.mockResolvedValue([closed]);
+    api.detail.mockRejectedValueOnce(new ApiError('Not found', 404));
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await act(async () => { pressableWithText('Đã lưu', tree)!.props.onPress(); });
+    await act(async () => { await pressableWithText(closed.title, tree)!.props.onPress(); });
+    act(() => { pressableWithText('Quay lại danh sách', tree)!.props.onPress(); });
+    expect(visibleText(tree)).toContain('Chưa có phòng nào được lưu');
+    expect(saved.remove).not.toHaveBeenCalled();
+    act(() => { pressableWithText('Tìm phòng', tree)!.props.onPress(); });
+    expect(visibleText(tree)).toContain('Chưa có phòng phù hợp');
+  });
+
+  it('shows no guessed details while a saved room is loading or offline and supports retry', async () => {
+    const listing = { ...room('pet', 'Studio'), petsAllowed: true };
+    const pending = deferred<Listing>();
+    storage.getToken.mockResolvedValue('A');
+    api.list.mockResolvedValue([]);
+    saved.list.mockResolvedValue([{
+      id: listing.id, title: listing.title, provinceCity: listing.provinceCity,
+      wardCommune: listing.wardCommune, monthlyRent: listing.monthlyRent,
+      areaM2: listing.areaM2, maxOccupants: listing.maxOccupants, photoUrls: [],
+    }]);
+    api.detail.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(listing);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Đã lưu');
+    await press(listing.title);
+    expect(visibleText(tree)).not.toMatch(/Không nhận thú cưng|Nội thất cơ bản|Phường Linh Trung/);
+    await act(async () => { pending.reject(new Error('offline')); });
+    expect(visibleText(tree)).not.toMatch(/Không nhận thú cưng|Nội thất cơ bản|Phường Linh Trung/);
+    await press('Thử lại');
+    expect(visibleText(tree)).toContain('Cho phép thú cưng');
+    expect(visibleText(tree)).toContain(listing.streetAddress);
+  });
+
+  it('resets the photo index when the room detail has fewer images', async () => {
+    const listing = { ...room('photos', 'Phòng nhiều ảnh'), photoUrls: ['a', 'b', 'c'] };
+    const pending = deferred<Listing>();
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockReturnValueOnce(pending.promise);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    for (let i = 0; i < 2; i++) {
+      act(() => { tree.root.findByProps({ accessibilityLabel: 'Ảnh tiếp theo' }).props.onPress(); });
+    }
+    expect(tree.root.findByType(Image).props.source.uri).toBe('c');
+    await act(async () => { pending.resolve({ ...listing, photoUrls: ['updated'] }); });
+    expect(tree.root.findByType(Image).props.source.uri).toBe('updated');
+    expect(visibleText(tree).replace(/,/g, '')).toContain('1 / 1');
+  });
+
+  it('blocks an inverted price range but allows equal bounds', async () => {
+    api.list.mockResolvedValue([]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    act(() => { tree.root.findByProps({ accessibilityLabel: 'Mở bộ lọc' }).props.onPress(); });
+    function price(label: string, value: string) {
+      const field = tree.root.findAllByType(TextInput).find(node => node.props.accessibilityLabel === label)!;
+      act(() => { field.props.onChangeText(value); });
+    }
+    price('Giá tối thiểu', '3000000');
+    price('Giá tối đa', '2000000');
+    expect(visibleText(tree)).toContain('Giá tối thiểu không được lớn hơn giá tối đa.');
+    expect(pressableWithText('Áp dụng bộ lọc', tree)!.props.disabled).toBe(true);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    price('Giá tối đa', '3000000');
+    expect(pressableWithText('Áp dụng bộ lọc', tree)!.props.disabled).toBe(false);
+    await press('Áp dụng bộ lọc');
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the account tab selected when a quick filter finishes loading', async () => {
+    const search = deferred<Listing[]>();
+    api.list.mockResolvedValueOnce([]).mockReturnValueOnce(search.promise);
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<ListingApp />);
+    });
+    act(() => { pressableWithText('Tối đa 3 triệu', tree)!.props.onPress(); });
+    act(() => { pressableWithText('Tài khoản', tree)!.props.onPress(); });
+    expect(pressableWithText('Tài khoản', tree)!.props.accessibilityState.selected).toBe(true);
+
+    await act(async () => {
+      search.resolve([{ ...room('cheap', 'Phòng giá tốt'), monthlyRent: 2_500_000 }]);
+      await search.promise;
+    });
+
+    expect(pressableWithText('Tài khoản', tree)!.props.accessibilityState.selected).toBe(true);
+    act(() => { pressableWithText('Tìm phòng', tree)!.props.onPress(); });
+    expect(visibleText(tree)).toContain('Phòng giá tốt');
+  });
+
+  it('keeps the newest filter response when older searches finish later', async () => {
+    const olderSearch = deferred<Listing[]>();
+    const newerSearch = deferred<Listing[]>();
+    api.list
+      .mockResolvedValueOnce([room('initial', 'Phòng ban đầu')])
+      .mockReturnValueOnce(olderSearch.promise)
+      .mockReturnValueOnce(newerSearch.promise);
+
+    await act(async () => {
+      tree = ReactTestRenderer.create(<ListingApp />);
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    });
+    const cheapFilter = pressableWithText('Tối đa 3 triệu', tree);
+    const petFilter = pressableWithText('Cho nuôi thú cưng', tree);
+    expect(cheapFilter).toBeDefined();
+    expect(petFilter).toBeDefined();
+    act(() => { cheapFilter!.props.onPress(); });
+    act(() => { petFilter!.props.onPress(); });
+
+    await act(async () => {
+      newerSearch.resolve([room('new', 'Kết quả mới')]);
+      await newerSearch.promise;
+    });
+    await act(async () => {
+      olderSearch.resolve([room('old', 'Kết quả cũ')]);
+      await olderSearch.promise;
+    });
+
+    expect(visibleText(tree)).toContain('Kết quả mới');
+    expect(visibleText(tree)).not.toContain('Kết quả cũ');
+  });
+});

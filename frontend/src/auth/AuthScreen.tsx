@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import type { TextInputProps } from 'react-native';
 import { authApi, AuthApiError } from './api';
+import { authSessionStorage } from './sessionStorage';
 import type { User } from './api';
 import OwnerListingsScreen from '../listings/OwnerListingsScreen';
 
@@ -69,7 +70,13 @@ function PrimaryAction({
   );
 }
 
-export default function AuthScreen() {
+export default function AuthScreen({
+  sessionToken,
+  onSessionTokenChange,
+}: {
+  sessionToken?: string | null;
+  onSessionTokenChange?: (token: string | null) => void;
+}) {
   const [registering, setRegistering] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -82,6 +89,68 @@ export default function AuthScreen() {
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
   const inFlight = useRef(false);
+
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [restoreState, setRestoreState] = useState<'loading' | 'failed' | 'ready'>('loading');
+  const mounted = useRef(false);
+  const activeSession = useRef<Session | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    activeSession.current = session;
+    return () => { activeSession.current = null; };
+  }, [session]);
+
+  const clearSession = useCallback(() => {
+    if (!mounted.current) return;
+    authSessionStorage.clear().catch(() => undefined);
+    setSession(null);
+    setShowListings(false);
+    setRestoreState('ready');
+    onSessionTokenChange?.(null);
+  }, [onSessionTokenChange]);
+
+  useEffect(() => {
+    if (session) {
+      if (sessionToken !== undefined && sessionToken !== session.token) {
+        inFlight.current = false;
+        setBusy(false);
+        setSession(null);
+        setShowListings(false);
+      }
+      return;
+    }
+    let active = true;
+    async function restore(): Promise<Session | undefined> {
+      setRestoreState('loading');
+      const token = sessionToken ?? await authSessionStorage.getToken();
+      if (!active || !token) return;
+      try {
+        return { token, user: await authApi.me(token) };
+      } catch (failure) {
+        if (!active) return;
+        if (!(failure instanceof AuthApiError && failure.status === 401)) throw failure;
+        const storedToken = await authSessionStorage.getToken();
+        if (active && storedToken === token) clearSession();
+      }
+    }
+    restore().then(
+      restored => {
+        if (!active) return;
+        setRestoreState('ready');
+        if (restored) {
+          setSession(restored);
+          if (!sessionToken) onSessionTokenChange?.(restored.token);
+        }
+      },
+      () => { if (active) setRestoreState('failed'); },
+    );
+    return () => { active = false; };
+  }, [sessionToken, session, restoreAttempt, clearSession, onSessionTokenChange]);
 
   function changeMode(next: boolean) {
     setRegistering(next);
@@ -122,8 +191,13 @@ export default function AuthScreen() {
         setNotice('Tạo tài khoản thành công. Bạn có thể đăng nhập ngay.');
       } else {
         const { accessToken } = await authApi.login(credentials);
+        if (!mounted.current) return;
         const user = await authApi.me(accessToken);
+        if (!mounted.current) return;
+        await authSessionStorage.saveToken(accessToken);
+        if (!mounted.current) return;
         setSession({ token: accessToken, user });
+        onSessionTokenChange?.(accessToken);
         setPassword('');
         setShowPassword(false);
       }
@@ -146,32 +220,53 @@ export default function AuthScreen() {
     setError('');
     try {
       const user = await authApi.me(session.token);
+      if (activeSession.current !== session) return;
       setSession({ ...session, user });
     } catch (failure) {
+      if (activeSession.current !== session) return;
       if (failure instanceof AuthApiError && failure.status === 401) {
-        setSession(null);
+        clearSession();
       }
       setError(
         failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
       );
     } finally {
-      inFlight.current = false;
-      setBusy(false);
+      if (activeSession.current === session) {
+        inFlight.current = false;
+        setBusy(false);
+      }
     }
   }
 
   function signOut() {
-    setSession(null);
+    clearSession();
     setEmail('');
     setFullName('');
     changeMode(false);
   }
 
   const expireSession = useCallback(() => {
-    setShowListings(false);
-    setSession(null);
+    if (!session || activeSession.current !== session) return;
+    clearSession();
     setError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-  }, []);
+  }, [clearSession, session]);
+
+  if (restoreState !== 'ready') {
+    return (
+      <View style={[styles.screen, styles.content]}>
+        {restoreState === 'loading' ? (
+          <ActivityIndicator accessibilityLabel="Đang tải tài khoản" color={colors.green} />
+        ) : (
+          <>
+            <Text accessibilityRole="alert" style={styles.error}>
+              Chưa tải được tài khoản. Kiểm tra kết nối rồi thử lại.
+            </Text>
+            <PrimaryAction label="Thử lại" busy={false} onPress={() => setRestoreAttempt(n => n + 1)} />
+          </>
+        )}
+      </View>
+    );
+  }
 
   if (session && showListings) {
     return (

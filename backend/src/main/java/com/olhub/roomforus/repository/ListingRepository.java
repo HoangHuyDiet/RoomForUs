@@ -2,6 +2,7 @@ package com.olhub.roomforus.repository;
 
 import com.olhub.roomforus.entity.Listing;
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +22,26 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
     Optional<Listing> findByIdAndStatus(UUID id, Listing.Status status);
 
     List<Listing> findByIdInAndStatus(List<UUID> ids, Listing.Status status);
+
+    @Query("""
+            select listing from Listing listing
+            where listing.status = com.olhub.roomforus.entity.Listing.Status.PUBLISHED
+              and (:area is null or :area = ''
+                   or lower(listing.provinceCity) like lower(concat('%', :area, '%'))
+                   or lower(listing.wardCommune) like lower(concat('%', :area, '%'))
+                   or lower(listing.streetAddress) like lower(concat('%', :area, '%')))
+              and (:minPrice is null or listing.monthlyRent >= :minPrice)
+              and (:maxPrice is null or listing.monthlyRent <= :maxPrice)
+              and (:occupants is null or listing.maxOccupants >= :occupants)
+              and (:petsAllowed is null or listing.petsAllowed = :petsAllowed)
+            order by listing.createdAt desc, listing.id desc
+            """)
+    List<Listing> searchPublished(
+            @Param("area") String area,
+            @Param("minPrice") BigDecimal minPrice,
+            @Param("maxPrice") BigDecimal maxPrice,
+            @Param("occupants") Integer occupants,
+            @Param("petsAllowed") Boolean petsAllowed);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select listing from Listing listing where listing.id = :id")

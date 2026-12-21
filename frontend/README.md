@@ -2,6 +2,82 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 # Getting Started
 
+## Kiểm thử danh sách, bộ lọc và chi tiết phòng trên Android
+
+Backend cần chạy ở cổng `8080` và kết nối được PostgreSQL. Đặt `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` theo hướng dẫn trong [backend README](../backend/README.md); dự án backend cần JDK 21. Liquibase tự chạy migration khi ứng dụng khởi động.
+
+Hiện database không tự tạo tin mẫu. Sau khi backend chạy, đăng ký một tài khoản trong app hoặc qua `POST /api/v1/auth/register`, rồi thêm tin thử nghiệm bằng pgAdmin/psql. Với PowerShell, đặt console và psql ở UTF-8 trước khi nhập tiếng Việt:
+
+```powershell
+chcp 65001
+$env:PGCLIENTENCODING = "UTF8"
+psql -U roomforus_app -h 127.0.0.1 -p 5432 -d roomforus
+```
+
+Trong psql, có thể xác nhận bằng `\encoding UTF8` và `SHOW client_encoding;`. Câu lệnh dưới đây tìm chủ phòng theo email đã đăng ký, nên không cần thay UUID thủ công. Nếu dùng email khác, sửa giá trị trong điều kiện cuối:
+
+```sql
+INSERT INTO listings (
+  id, owner_id, title, description, province_city, ward_commune,
+  street_address, monthly_rent, area_m2, max_occupants,
+  furnished, pets_allowed, status
+)
+SELECT gen_random_uuid(), u.id, v.title, v.description, v.province_city, v.ward_commune,
+       v.street_address, v.monthly_rent, v.area_m2, v.max_occupants,
+       v.furnished, v.pets_allowed, v.status
+FROM users u
+CROSS JOIN (
+  VALUES
+    ('Studio ban công', 'Phòng sáng, có ban công và đầy đủ nội thất.',
+     'TP. Hồ Chí Minh', 'Phường Linh Trung, TP. Thủ Đức', '12 đường số 8',
+     3200000::numeric, 25.00::numeric, 2, TRUE, FALSE, 'PUBLISHED'),
+    ('Phòng cho phép thú cưng', 'Phòng gần chợ và trạm xe buýt.',
+     'TP. Hồ Chí Minh', 'Phường 4, Quận 3', '8 Nguyễn Đình Chiểu',
+     2800000::numeric, 22.00::numeric, 2, FALSE, TRUE, 'PUBLISHED'),
+    ('Tin nháp không được công khai', 'Dùng để xác nhận tin DRAFT bị ẩn.',
+     'TP. Hồ Chí Minh', 'Phường Linh Trung, TP. Thủ Đức', '20 đường số 8',
+     2500000::numeric, 20.00::numeric, 2, TRUE, TRUE, 'DRAFT')
+) AS v(title, description, province_city, ward_commune, street_address,
+       monthly_rent, area_m2, max_occupants, furnished, pets_allowed, status)
+WHERE u.email = 'tuyen.room.test@example.com';
+```
+
+Thêm ảnh theo thứ tự để thử chuyển ảnh trong gallery:
+
+```sql
+INSERT INTO listing_photos (id, listing_id, image_url, sort_order)
+SELECT gen_random_uuid(), id,
+       'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1200&q=85',
+       0
+FROM listings
+WHERE title = 'Studio ban công';
+
+INSERT INTO listing_photos (id, listing_id, image_url, sort_order)
+SELECT gen_random_uuid(), id,
+       'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1200&q=85',
+       1
+FROM listings
+WHERE title = 'Studio ban công';
+```
+
+Kết nối điện thoại Android bằng USB, bật USB debugging và chạy trong PowerShell ở thư mục `frontend`:
+
+```powershell
+adb devices
+adb reverse tcp:8080 tcp:8080
+npm.cmd start
+```
+
+Mở terminal thứ hai tại `frontend`:
+
+```powershell
+npm.cmd run android
+```
+
+Trong app, màn **Tìm phòng** là màn mặc định. Chọn một tin để mở chi tiết và kiểm tra ảnh, giá, địa chỉ, diện tích, số người và chính sách thú cưng. Mở **Bộ lọc**, thử khu vực `Thủ Đức`, giá từ `3000000` đến `4000000`, số người `2`, hoặc chọn `Cho phép nuôi`; nhấn **Áp dụng bộ lọc** và xác nhận kết quả thay đổi. Tin `DRAFT` phải không xuất hiện cả danh sách lẫn chi tiết công khai.
+
+Khi backend không kết nối được, app hiển thị JSON mẫu để thử giao diện; app có nhãn rõ dữ liệu mẫu và nút thử kết nối lại. Trên Android thật, `adb reverse` giúp `127.0.0.1:8080` trong cấu hình debug trỏ về máy tính.
+
 ## Kiểm tra đăng ký và đăng nhập trên Android
 
 Khởi động [backend RoomForUs](../backend/README.md) ở cổng 8080 với các biến PostgreSQL và JWT. Kết nối điện thoại Android bằng USB, bật USB debugging và chấp nhận kết nối trên điện thoại. Trong thư mục `frontend`, chạy:
@@ -14,7 +90,14 @@ npm.cmd run android
 
 Nếu `adb` chưa có trong PATH, dùng `& "$env:ANDROID_HOME\platform-tools\adb.exe"` để chạy hai lệnh ADB. Bản debug gọi API qua cổng USB đã ánh xạ. Với bản release, đặt URL HTTPS của backend trong `src/config/api.ts` trước khi build.
 
-Tạo hai tài khoản với hai email thử nghiệm khác nhau. Đăng nhập tài khoản thứ nhất, kiểm tra thông tin trên màn **Tài khoản**, đăng xuất, rồi lặp lại với tài khoản còn lại. Màn **Tài khoản** đọc dữ liệu từ API được bảo vệ bằng Bearer JWT. Phiên đăng nhập được giữ trong bộ nhớ và kết thúc khi app đóng hẳn.
+Tạo hai tài khoản với hai email thử nghiệm khác nhau. Đăng nhập tài khoản thứ nhất, kiểm tra thông tin trên màn **Tài khoản**, đăng xuất, rồi lặp lại với tài khoản còn lại. Màn **Tài khoản** đọc dữ liệu từ API được bảo vệ bằng Bearer JWT. Ứng dụng lưu token trong AsyncStorage để khôi phục phiên khi mở lại. Nếu mất mạng khi mở **Tài khoản**, kết nối lại và nhấn **Thử lại**. Đăng xuất hoặc phản hồi 401 của phiên hiện tại sẽ xóa token.
+
+## Kiểm tra phòng đã lưu trên Android
+
+1. Dùng tài khoản A, chọn **Tối đa 3 triệu**, mở một phòng và nhấn **Lưu phòng**. Kiểm tra phòng xuất hiện trong **Đã lưu** sau khi đóng và mở lại app trong thời hạn của token.
+2. Đăng xuất rồi đăng nhập bằng B. Kiểm tra danh sách của B độc lập với A. Quay lại A, bỏ lưu và kiểm tra phòng biến mất.
+3. Lưu một phòng còn công khai. Dùng tài khoản chủ phòng đóng tin trên thiết bị khác. Chuyển từ **Tìm phòng** sang **Đã lưu** và xác nhận tin đã đóng biến mất sau khi tải xong.
+4. Sau khi đã tải danh sách, ngắt kết nối backend và mở chi tiết từ **Đã lưu**. Kiểm tra app báo lỗi và không tự điền nội thất hay chính sách thú cưng. Kết nối lại và nhấn **Thử lại** để xem chi tiết.
 
 > **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
 
