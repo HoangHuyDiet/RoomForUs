@@ -27,7 +27,7 @@ public class ViewingRequestServiceImpl implements ViewingRequestService {
     @Transactional
     public ViewingRequestResponse create(UUID requesterId, UUID listingId, ViewingRequestRequest input) {
         log.info("(create) requester: {}, listing: {}", requesterId, listingId);
-        
+
         var listing = listings.findById(listingId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
 

@@ -74,6 +74,14 @@ class ViewingRequestFlowTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VIEWING_NOT_PUBLISHED"));
 
+        Listing closed = listing(ownerId, Listing.Status.CLOSED, 2, true);
+        http.perform(post("/api/v1/listings/" + closed.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInput(Instant.now().plus(1, ChronoUnit.DAYS), 1, false)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VIEWING_NOT_PUBLISHED"));
+
         Listing published = listing(ownerId, Listing.Status.PUBLISHED, 2, true);
         http.perform(post("/api/v1/listings/" + published.getId() + "/viewing-requests")
                         .header("Authorization", bearer(requesterId))

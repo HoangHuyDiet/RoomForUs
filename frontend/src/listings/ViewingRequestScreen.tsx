@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,10 +17,21 @@ import { listingApi } from './api';
 import type { Listing } from './api';
 import { viewingApi } from './viewingApi';
 
+export type ViewingListingSummary = Pick<
+  Listing,
+  | 'id'
+  | 'title'
+  | 'wardCommune'
+  | 'provinceCity'
+  | 'maxOccupants'
+  | 'petsAllowed'
+>;
+
 type Props = {
   token: string;
   onBack: () => void;
   onExpired: () => void;
+  initialListing?: ViewingListingSummary;
 };
 
 const colors = {
@@ -42,14 +54,53 @@ function localDefaults() {
   };
 }
 
+export function parseLocalViewingDate(
+  dateText: string,
+  timeText: string,
+): Date | null {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(timeText);
+  if (!dateMatch || !timeMatch) {
+    return null;
+  }
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+  const hour = Number(timeMatch[1]);
+  const minute = Number(timeMatch[2]);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59
+  ) {
+    return null;
+  }
+  const parsed = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day ||
+    parsed.getHours() !== hour ||
+    parsed.getMinutes() !== minute
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
 export default function ViewingRequestScreen({
   token,
   onBack,
   onExpired,
+  initialListing,
 }: Props) {
   const defaults = useRef(localDefaults()).current;
-  const [listingId, setListingId] = useState('');
-  const [listing, setListing] = useState<Listing | null>(null);
+  const [listingId, setListingId] = useState(initialListing?.id ?? '');
+  const [listing, setListing] = useState<ViewingListingSummary | null>(null);
   const [date, setDate] = useState(defaults.date);
   const [time, setTime] = useState(defaults.time);
   const [occupants, setOccupants] = useState('1');
@@ -59,6 +110,20 @@ export default function ViewingRequestScreen({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const pending = useRef(false);
+  const activeListing = initialListing ?? listing;
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        if (!pending.current) {
+          onBack();
+        }
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, [onBack]);
 
   async function reportFailure(failure: unknown) {
     setNotice('');
@@ -67,6 +132,16 @@ export default function ViewingRequestScreen({
       return;
     }
     setError(failure instanceof Error ? failure.message : 'Vui lòng thử lại.');
+  }
+
+  function handleListingIdChange(value: string) {
+    setListingId(value);
+    if (listing && value.trim() !== listing.id) {
+      setListing(null);
+      setHasPets(false);
+    }
+    setError('');
+    setNotice('');
   }
 
   async function loadListing() {
@@ -81,6 +156,7 @@ export default function ViewingRequestScreen({
     pending.current = true;
     setBusy(true);
     setListing(null);
+    setHasPets(false);
     try {
       setListing(await listingApi.published(id));
     } catch (failure) {
@@ -92,7 +168,13 @@ export default function ViewingRequestScreen({
   }
 
   async function submit() {
-    if (pending.current || !listing) return;
+    if (
+      pending.current ||
+      !activeListing ||
+      (!initialListing && listingId.trim() !== activeListing.id)
+    ) {
+      return;
+    }
     setError('');
     setNotice('');
     const count = Number(occupants);
@@ -100,16 +182,21 @@ export default function ViewingRequestScreen({
       setError('Số người ở phải là số nguyên dương.');
       return;
     }
-    if (!listing.petsAllowed && hasPets) {
+    if (!activeListing.petsAllowed && hasPets) {
       setError('Tin này không cho phép mang theo thú cưng.');
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+    const trimmedDate = date.trim();
+    const trimmedTime = time.trim();
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate) ||
+      !/^\d{2}:\d{2}$/.test(trimmedTime)
+    ) {
       setError('Nhập thời gian theo định dạng YYYY-MM-DD và HH:mm.');
       return;
     }
-    const preferredAt = new Date(`${date}T${time}:00`);
-    if (Number.isNaN(preferredAt.getTime())) {
+    const preferredAt = parseLocalViewingDate(trimmedDate, trimmedTime);
+    if (!preferredAt) {
       setError('Thời gian xem phòng không hợp lệ.');
       return;
     }
@@ -117,14 +204,16 @@ export default function ViewingRequestScreen({
       setError('Thời gian xem phòng phải ở trong tương lai.');
       return;
     }
-    if (count > listing.maxOccupants) {
-      setError(`Tin này chỉ cho phép tối đa ${listing.maxOccupants} người ở.`);
+    if (count > activeListing.maxOccupants) {
+      setError(
+        `Tin này chỉ cho phép tối đa ${activeListing.maxOccupants} người ở.`,
+      );
       return;
     }
     pending.current = true;
     setBusy(true);
     try {
-      const saved = await viewingApi.create(token, listing.id, {
+      const saved = await viewingApi.create(token, activeListing.id, {
         preferredAt: preferredAt.toISOString(),
         occupantCount: count,
         hasPets,
@@ -150,40 +239,45 @@ export default function ViewingRequestScreen({
         </Pressable>
         <Text accessibilityRole="header" style={styles.title}>Yêu cầu xem phòng</Text>
 
-        <View style={styles.field}>
-          <Text style={styles.label}>Mã tin công khai</Text>
-          <TextInput
-            accessibilityLabel="Mã tin công khai"
-            value={listingId}
-            onChangeText={setListingId}
-            placeholder="Dán mã UUID của tin"
-            placeholderTextColor={colors.muted}
-            style={styles.input}
-            editable={!busy}
-          />
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Tải tin công khai"
-          disabled={busy}
-          onPress={loadListing}
-          style={[styles.action, busy && styles.disabled]}
-        >
-          {busy && !listing ? (
-            <ActivityIndicator color={colors.white} />
-          ) : (
-            <Text style={styles.actionText}>Tải tin công khai</Text>
-          )}
-        </Pressable>
+        {!initialListing ? (
+          <>
+            <View style={styles.field}>
+              <Text style={styles.label}>Mã tin công khai</Text>
+              <TextInput
+                accessibilityLabel="Mã tin công khai"
+                value={listingId}
+                onChangeText={handleListingIdChange}
+                placeholder="Dán mã UUID của tin"
+                placeholderTextColor={colors.muted}
+                style={styles.input}
+                editable={!busy}
+              />
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tải tin công khai"
+              disabled={busy}
+              onPress={loadListing}
+              style={[styles.action, busy && styles.disabled]}
+            >
+              {busy && !activeListing ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text style={styles.actionText}>Tải tin công khai</Text>
+              )}
+            </Pressable>
+          </>
+        ) : null}
 
-        {listing ? (
+        {activeListing ? (
           <View style={styles.listing}>
-            <Text style={styles.listingTitle}>{listing.title}</Text>
+            <Text style={styles.listingTitle}>{activeListing.title}</Text>
             <Text style={styles.description}>
-              {listing.wardCommune}, {listing.provinceCity}
+              {activeListing.wardCommune}, {activeListing.provinceCity}
             </Text>
             <Text style={styles.description}>
-              Tối đa {listing.maxOccupants} người · Thú cưng {listing.petsAllowed ? 'được phép' : 'không được phép'}
+              Tối đa {activeListing.maxOccupants} người · Thú cưng{' '}
+              {activeListing.petsAllowed ? 'được phép' : 'không được phép'}
             </Text>
 
             <View style={styles.field}>
