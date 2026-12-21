@@ -99,6 +99,19 @@ Tạo hai tài khoản với hai email thử nghiệm khác nhau. Đăng nhập 
 3. Lưu một phòng còn công khai. Dùng tài khoản chủ phòng đóng tin trên thiết bị khác. Chuyển từ **Tìm phòng** sang **Đã lưu** và xác nhận tin đã đóng biến mất sau khi tải xong.
 4. Sau khi đã tải danh sách, ngắt kết nối backend và mở chi tiết từ **Đã lưu**. Kiểm tra app báo lỗi và không tự điền nội thất hay chính sách thú cưng. Kết nối lại và nhấn **Thử lại** để xem chi tiết.
 
+## RF-11 · So sánh hai phòng đã lưu trên Android thật
+
+Chạy app và backend như hướng dẫn trên. Dùng tài khoản chủ phòng để đăng công khai ba phòng có ảnh. Đặt giá và chính sách thú cưng khác nhau cho hai phòng đầu. Trên điện thoại, đăng nhập bằng tài khoản người thuê và lưu cả ba phòng. Kiểm tra app đang dùng dữ liệu thật.
+
+1. Vào **Đã lưu** → **Chọn phòng để so sánh**. Kiểm tra nút **So sánh** bị khóa ở `0/2` và `1/2`. Thử bỏ chọn rồi chọn lại.
+2. Chọn hai phòng. Chạm phòng thứ ba và kiểm tra ứng dụng giữ hai lựa chọn cũ, báo giới hạn. Chụp màn hình có bộ đếm `2/2`.
+3. Bấm **So sánh**. Đối chiếu ảnh, tên, khu vực, giá nguyên đồng, diện tích, số người, nội thất và thú cưng với tin đã đăng. Chụp bảng, mở **Xem chi tiết** của mỗi phòng rồi quay lại bảng.
+4. Quay về chọn phòng. Nếu dùng USB và cổng 8080, chạy `adb reverse --remove tcp:8080` rồi bấm **So sánh**. Sau khi thấy lỗi, chạy `adb reverse tcp:8080 tcp:8080` và bấm **Thử lại**. Hai lựa chọn phải được giữ nguyên.
+5. Quay về chọn phòng, giữ nguyên hai lựa chọn. Dùng tài khoản chủ trên thiết bị khác để đóng một tin đã chọn. Bấm **So sánh** và kiểm tra thông báo nêu đúng tên tin. Bấm **Chọn phòng khác** rồi chọn tin thứ ba thay cho tin đã đóng. So sánh lại với phòng còn mở.
+6. Thoát chế độ chọn, đăng xuất và đổi tài khoản. Sau khi lưu phòng bằng tài khoản mới, mở chế độ chọn và kiểm tra bộ đếm bắt đầu từ `0/2`.
+
+Danh sách lấy từ `GET /api/v1/saved-listings`. Mỗi lần so sánh gọi song song `GET /api/v1/listings/{id}` cho hai ID. Chạy `npm.cmd test -- --runInBand -t RF-11` trong thư mục `frontend` để kiểm tra tự động với API giả lập.
+
 > **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
 
 ## Step 1: Start Metro

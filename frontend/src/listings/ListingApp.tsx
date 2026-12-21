@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StatusBar,
@@ -14,6 +13,8 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { ApiError } from '../api/client';
 import AuthScreen from '../auth/AuthScreen';
 import { useSavedListings } from './useSavedListings';
+import { ActionButton, colors, RoomImage } from './ListingControls';
+import SavedComparison from './SavedComparison';
 import { publicListingApi } from './publicApi';
 import { SAMPLE_LISTINGS } from './sampleListings';
 import {
@@ -26,20 +27,6 @@ import {
   type ListingFilters,
 } from './types';
 
-const colors = {
-  ink: '#173B32',
-  green: '#13745A',
-  greenDark: '#0D644D',
-  greenSoft: '#E9F4ED',
-  paper: '#F6F8F5',
-  white: '#FFFFFF',
-  muted: '#75867F',
-  line: '#E0E8E2',
-  subtle: '#F0F4F0',
-  warning: '#9A6820',
-};
-
-
 type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'account';
 type DataSource = 'loading' | 'api' | 'sample';
 
@@ -49,50 +36,6 @@ function money(value: number) {
     return `${Number.isInteger(millions) ? millions.toFixed(0) : millions.toFixed(1).replace('.', ',')} triệu`;
   }
   return `${value.toLocaleString('vi-VN')} đ`;
-}
-
-function ActionButton({
-  label,
-  onPress,
-  secondary = false,
-  disabled = false,
-}: {
-  label: string;
-  onPress: () => void;
-  secondary?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.action,
-        secondary && styles.actionSecondary,
-        disabled && styles.disabled,
-        pressed && !disabled && styles.pressed,
-      ]}
-    >
-      <Text style={[styles.actionText, secondary && styles.actionSecondaryText]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function RoomImage({ uri, style }: { uri?: string; style: object }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [uri]);
-  if (!uri || failed) {
-    return (
-      <View style={[style, styles.imageFallback]}>
-        <Text style={styles.fallbackMark}>RF</Text>
-        <Text style={styles.fallbackText}>Chưa có ảnh phòng</Text>
-      </View>
-    );
-  }
-  return <Image source={{ uri }} style={style} onError={() => setFailed(true)} resizeMode="cover" />;
 }
 
 function RoomCard({
@@ -289,6 +232,13 @@ function ListingAppContent() {
     setScreen(detailReturnScreen);
   }
 
+  function removeUnavailable(id: string) {
+    setListings(current => current.filter(item => item.id !== id));
+    removeFromSaved(id);
+    if (savedLoading) refreshSaved();
+    if (pendingSearch.current) loadListings(pendingSearch.current.filters);
+  }
+
   async function openDetail(listing: ListingSummary, returnTo: 'list' | 'saved', preview?: Listing) {
     const requestSequence = ++detailRequestSequence.current;
     setDetailReturnScreen(returnTo);
@@ -306,11 +256,8 @@ function ListingAppContent() {
     } catch (error) {
       if (requestSequence !== detailRequestSequence.current) return;
       if (error instanceof ApiError && error.status === 404) {
-        setListings(current => current.filter(item => item.id !== listing.id));
-        removeFromSaved(listing.id);
-        if (savedLoading) refreshSaved();
+        removeUnavailable(listing.id);
         setScreen('unavailable');
-        if (pendingSearch.current) loadListings(pendingSearch.current.filters);
         return;
       }
       setDetailError('Chưa tải được chi tiết phòng. Vui lòng thử lại.');
@@ -504,6 +451,7 @@ function ListingAppContent() {
           savingIds={savingIds}
           onSignIn={() => setScreen('account')}
           onOpen={listing => openDetail(listing, 'saved')}
+          onUnavailable={removeUnavailable}
           onToggleSave={listing => toggleSaved(listing)}
           onRetry={refreshSaved}
           onSearch={() => setScreen('list')}
@@ -555,6 +503,7 @@ function SavedScreen({
   savingIds,
   onSignIn,
   onOpen,
+  onUnavailable,
   onToggleSave,
   onRetry,
   onSearch,
@@ -569,18 +518,59 @@ function SavedScreen({
   savingIds: Set<string>;
   onSignIn: () => void;
   onOpen: (listing: ListingSummary) => void;
+  onUnavailable: (id: string) => void;
   onToggleSave: (listing: ListingSummary) => void;
   onRetry: () => void;
   onSearch: () => void;
   topInset: number;
   bottomInset: number;
 }) {
+  const [comparing, setComparing] = useState(false);
+  const [imageIndex, setImageIndex] = useState(0);
+
+  if (comparing && token) {
+    return (
+      <SavedComparison
+        listings={listings}
+        onExit={() => setComparing(false)}
+        onUnavailable={onUnavailable}
+        renderDetail={(listing, back) => (
+          <DetailScreen
+            listing={listing}
+            imageIndex={imageIndex}
+            onImageIndex={setImageIndex}
+            onBack={back}
+            backToComparison
+            topInset={topInset}
+            bottomInset={bottomInset}
+            loading={false}
+            saved={savedIds.has(listing.id)}
+            saving={savingIds.has(listing.id)}
+            onToggleSave={() => onToggleSave(listing)}
+            message={error}
+            showSaveAction
+          />
+        )}
+        onOpenDetail={() => setImageIndex(0)}
+      />
+    );
+  }
+
   return (
     <View style={styles.flex}>
       <ScrollView contentContainerStyle={[styles.savedContent, { paddingTop: Math.max(topInset, 10) + 8 }]}>
         <Text style={styles.eyebrow}>DANH SÁCH CỦA BẠN</Text>
         <Text accessibilityRole="header" style={styles.savedTitle}>Phòng đã lưu</Text>
         <Text style={styles.heroSub}>{token ? `${listings.length} phòng bạn đang cân nhắc` : 'Đăng nhập để xem những phòng đã lưu.'}</Text>
+        {token && !loading && !error && listings.length > 0 && (
+          <View style={styles.compareEntry}>
+            <ActionButton
+              label="Chọn phòng để so sánh"
+              disabled={savingIds.size > 0}
+              onPress={() => setComparing(true)}
+            />
+          </View>
+        )}
         {!token ? (
           <View style={styles.savedEmpty}>
             <Text style={styles.savedEmptyGlyph}>♡</Text>
@@ -714,6 +704,7 @@ function FilterScreen({
 
 function DetailScreen({
   listing,
+  backToComparison = false,
   imageIndex,
   onImageIndex,
   onBack,
@@ -738,6 +729,7 @@ function DetailScreen({
   onToggleSave: () => void;
   message: string;
   showSaveAction: boolean;
+  backToComparison?: boolean;
 }) {
   const photos = listing.photoUrls || [];
   const currentPhoto = photos[imageIndex];
@@ -750,7 +742,7 @@ function DetailScreen({
     <View style={styles.flex}>
       <ScrollView contentContainerStyle={{ paddingBottom: 100 + bottomInset }}>
         <View style={[styles.detailHeader, { paddingTop: Math.max(topInset, 8) + 4 }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách phòng" onPress={onBack} style={styles.detailBack}>
+          <Pressable accessibilityRole="button" accessibilityLabel={backToComparison ? 'Quay lại so sánh' : 'Quay lại danh sách phòng'} onPress={onBack} style={styles.detailBack}>
             <Text style={styles.backGlyph}>‹</Text><Text style={styles.detailHeaderText}>Chi tiết phòng</Text>
           </Pressable>
           {loading && <ActivityIndicator color={colors.green} />}
@@ -806,7 +798,7 @@ function DetailScreen({
       </ScrollView>
       {message ? <Text accessibilityRole="alert" style={styles.detailNotice}>{message}</Text> : null}
       <View style={[styles.detailFooter, { paddingBottom: Math.max(bottomInset, 12) }]}>
-        <ActionButton label="‹  Quay lại danh sách" secondary onPress={onBack} />
+        <ActionButton label={backToComparison ? '‹  Quay lại so sánh' : '‹  Quay lại danh sách'} secondary onPress={onBack} />
         {showSaveAction ? <>
           <View style={styles.detailSaveSpacer} />
           <Pressable
@@ -929,17 +921,10 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 },
   metaText: { color: colors.muted, fontSize: 10 },
   metaDot: { color: '#AAB8B0', fontSize: 10 },
-  imageFallback: { backgroundColor: '#E7EEE8', alignItems: 'center', justifyContent: 'center' },
-  fallbackMark: { color: colors.green, fontSize: 23, fontWeight: '800', letterSpacing: 2 },
-  fallbackText: { color: colors.muted, fontSize: 12, marginTop: 4 },
   emptyState: { padding: 22, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, alignItems: 'center', gap: 10, marginTop: 6 },
   emptyTitle: { color: colors.ink, fontSize: 16, fontWeight: '800', textAlign: 'center' },
   emptyText: { color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   loadingBox: { minHeight: 120, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  action: { minHeight: 48, minWidth: 128, paddingHorizontal: 16, borderRadius: 12, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' },
-  actionText: { color: colors.white, fontSize: 14, fontWeight: '700' },
-  actionSecondary: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
-  actionSecondaryText: { color: colors.green },
   disabled: { opacity: 0.55 },
   pressed: { opacity: 0.82 },
   accountHeader: { paddingHorizontal: 20, paddingBottom: 8 },
@@ -947,6 +932,7 @@ const styles = StyleSheet.create({
   bottomBar: { minHeight: 58, flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 7 },
   tabButton: { flex: 1, minHeight: 48, justifyContent: 'center', alignItems: 'center', gap: 1 },
   savedContent: { flexGrow: 1, paddingHorizontal: 16 },
+  compareEntry: { marginBottom: 14 },
   savedTitle: { color: colors.ink, fontSize: 27, lineHeight: 34, fontWeight: '800', marginTop: 8 },
   savedEmpty: { flex: 1, minHeight: 280, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20, gap: 12 },
   savedEmptyGlyph: { color: colors.green, fontSize: 46, lineHeight: 54 },

@@ -99,6 +99,154 @@ describe('public listing screens', () => {
     });
   }
 
+  describe('RF-11 saved room comparison', () => {
+    const a = room('a', 'Phòng số một');
+    const b = room('b', 'Phòng số hai');
+    const c = room('c', 'Phòng số ba');
+
+    async function openPicker() {
+      storage.getToken.mockResolvedValue('A');
+      api.list.mockResolvedValue([a, b, c]);
+      saved.list.mockResolvedValue([a, b, c]);
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Đã lưu');
+      await press('Chọn phòng để so sánh');
+    }
+
+    async function tap(label: string) {
+      await act(async () => {
+        tree.root.findByProps({ accessibilityLabel: label }).props.onPress();
+      });
+    }
+
+    async function comparePair() {
+      await openPicker();
+      await press(a.title);
+      await press(b.title);
+      await press('So sánh');
+    }
+
+    it('requires two different IDs, supports deselection and keeps the pair on a third tap', async () => {
+      await openPicker();
+      expect(visibleText(tree)).toContain('Đã chọn 0/2');
+      await press(a.title);
+      expect(pressableWithText('So sánh', tree)!.props.disabled).toBe(true);
+      await press(a.title);
+      expect(visibleText(tree)).toContain('Đã chọn 0/2');
+      await press(b.title);
+      await press(a.title);
+      await press(c.title);
+      expect(visibleText(tree)).toContain('Chỉ được chọn 2 phòng');
+      expect(visibleText(tree)).toContain('Đã chọn 2/2');
+      expect(pressableWithText('So sánh', tree)!.props.disabled).toBe(false);
+      api.detail.mockResolvedValueOnce(b).mockResolvedValueOnce(a);
+      await press('So sánh');
+      expect(api.detail.mock.calls).toEqual([['b'], ['a']]);
+    });
+
+    it('aligns fresh detail values and covers by selection order, with a return path from both rooms', async () => {
+      const first = deferred<Listing>();
+      api.detail.mockReturnValueOnce(first.promise).mockResolvedValueOnce({
+        ...b, monthlyRent: 2_890_000, furnished: false, photoUrls: ['second.jpg'],
+      });
+      await comparePair();
+      expect(api.detail).toHaveBeenCalledTimes(2);
+      expect(visibleText(tree)).toContain('Đang tải thông tin hai phòng');
+      await act(async () => {
+        first.resolve({ ...a, monthlyRent: 3_250_000, petsAllowed: true, photoUrls: ['first.jpg', 'extra.jpg'] });
+      });
+      const labels = tree.root.findAllByType(Text).map(node => node.props.accessibilityLabel);
+      expect(labels).toEqual(expect.arrayContaining([
+        'Phòng số một, Giá thuê mỗi tháng, 3.250.000 đ',
+        'Phòng số hai, Giá thuê mỗi tháng, 2.890.000 đ',
+        'Phòng số một, Thú cưng, Cho phép nuôi',
+        'Phòng số hai, Thú cưng, Không cho nuôi',
+        'Phòng số hai, Nội thất, Cơ bản',
+      ]));
+      expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['first.jpg', 'second.jpg']);
+      await tap('Xem chi tiết Phòng số một');
+      await tap('Ảnh tiếp theo');
+      expect(tree.root.findByType(Image).props.source.uri).toBe('extra.jpg');
+      await tap('Quay lại so sánh');
+      await tap('Xem chi tiết Phòng số hai');
+      expect(tree.root.findByType(Image).props.source.uri).toBe('second.jpg');
+      await tap('Quay lại so sánh');
+      expect(visibleText(tree)).toContain('So sánh phòng');
+      expect(api.detail).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the available room and replaces only the one that returned 404', async () => {
+      api.detail.mockRejectedValueOnce(new ApiError('Closed', 404)).mockResolvedValueOnce(b);
+      await comparePair();
+      expect(visibleText(tree)).toContain('“Phòng số một” không còn khả dụng.');
+      await press('Chọn phòng khác');
+      expect(visibleText(tree)).not.toContain(a.title);
+      expect(visibleText(tree)).toContain('Đã chọn 1/2');
+      await press(c.title);
+      api.detail.mockResolvedValueOnce(b).mockResolvedValueOnce(c);
+      await press('So sánh');
+      expect(api.detail.mock.calls.slice(-2)).toEqual([['b'], ['c']]);
+      expect(saved.remove).not.toHaveBeenCalled();
+      await tap('Quay lại chọn phòng');
+      await tap('Quay lại Đã lưu');
+      expect(visibleText(tree)).not.toContain(a.title);
+      await press('Tìm phòng');
+      expect(visibleText(tree)).not.toContain(a.title);
+    });
+
+    it('clears both slots when both listings are unavailable', async () => {
+      api.detail.mockRejectedValue(new ApiError('Closed', 404));
+      await comparePair();
+      expect(visibleText(tree)).toContain('“Phòng số một” không còn khả dụng.');
+      expect(visibleText(tree)).toContain('“Phòng số hai” không còn khả dụng.');
+      await press('Chọn phòng khác');
+      expect(visibleText(tree)).toContain('Đã chọn 0/2');
+      expect(visibleText(tree)).toContain('Bạn cần lưu ít nhất hai phòng');
+      expect(visibleText(tree)).toContain(c.title);
+    });
+
+    it('ignores an older comparison after choosing a different pair', async () => {
+      const late = deferred<Listing>();
+      api.detail.mockReturnValueOnce(late.promise).mockResolvedValueOnce(b);
+      await comparePair();
+      await tap('Quay lại chọn phòng');
+      await press(b.title);
+      await press(c.title);
+      api.detail.mockResolvedValueOnce(a).mockResolvedValueOnce(c);
+      await press('So sánh');
+      await act(async () => { late.reject(new ApiError('Closed', 404)); });
+      expect(visibleText(tree)).toContain('Giá thuê mỗi tháng');
+      expect(visibleText(tree)).toContain(a.title);
+      expect(visibleText(tree)).toContain(c.title);
+      expect(visibleText(tree)).not.toContain(b.title);
+    });
+
+    it('retries after a network error without reselecting either room', async () => {
+      api.detail.mockResolvedValueOnce(a).mockRejectedValueOnce(new Error('Offline'));
+      await comparePair();
+      expect(visibleText(tree)).toContain('Hãy kiểm tra kết nối');
+      api.detail.mockResolvedValueOnce(a).mockResolvedValueOnce(b);
+      await press('Thử lại');
+      expect(api.detail.mock.calls).toEqual([['a'], ['b'], ['a'], ['b']]);
+      expect(visibleText(tree)).toContain('Giá thuê mỗi tháng');
+    });
+
+    it('discards selections and late responses after leaving comparison and changing accounts', async () => {
+      const pending = deferred<Listing>();
+      api.detail.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(b);
+      await comparePair();
+      await tap('Quay lại chọn phòng');
+      await tap('Quay lại Đã lưu');
+      await switchAccount('B');
+      await press('Đã lưu');
+      await press('Chọn phòng để so sánh');
+      await act(async () => { pending.reject(new ApiError('Closed', 404)); });
+      expect(visibleText(tree)).toContain('Đã chọn 0/2');
+      expect(visibleText(tree)).toContain(a.title);
+      expect(visibleText(tree)).not.toContain('không còn khả dụng');
+    });
+  });
+
   it.each(['save', 'remove'] as const)('ignores a late %s after changing accounts', async operation => {
     const listing = room('a', 'Phòng đang thao tác');
     const pending = deferred<null>();
