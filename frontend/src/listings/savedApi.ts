@@ -1,6 +1,6 @@
 import { ApiError, request } from '../api/client';
 import { listingImageSource } from './api';
-import type { Listing } from './types';
+import type { ListingSummary } from './types';
 
 type SavedListingResponse = {
   id: string;
@@ -13,19 +13,15 @@ type SavedListingResponse = {
   photoUrl: string | null;
 };
 
-function toListing(value: SavedListingResponse): Listing {
+function toSummary(value: SavedListingResponse): ListingSummary {
   return {
     id: value.id,
     title: value.title,
-    description: '',
     provinceCity: value.provinceCity,
     wardCommune: value.wardCommune,
-    streetAddress: value.wardCommune,
     monthlyRent: value.monthlyRent,
     areaM2: value.areaM2,
     maxOccupants: value.maxOccupants,
-    furnished: false,
-    petsAllowed: false,
     photoUrls: value.photoUrl ? [listingImageSource(value.photoUrl)] : [],
   };
 }
@@ -35,11 +31,11 @@ function authenticated(token: string) {
 }
 
 export const savedListingApi = {
-  async list(token: string): Promise<Listing[]> {
+  async list(token: string): Promise<ListingSummary[]> {
     const values = await request<SavedListingResponse[]>('/saved-listings', {
       headers: authenticated(token),
     });
-    return values.map(toListing);
+    return values.map(toSummary);
   },
 
   save(token: string, listingId: string) {

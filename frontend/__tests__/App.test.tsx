@@ -3,6 +3,7 @@ import { Image, Text, TextInput } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { launchImageLibrary } from 'react-native-image-picker';
 import AuthScreen from '../src/auth/AuthScreen';
+import { authSessionStorage } from '../src/auth/sessionStorage';
 
 jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(),
@@ -44,9 +45,10 @@ function texts() {
 }
 
 beforeEach(async () => {
+  await authSessionStorage.clear();
   fetchMock.mockReset();
   globalThis.fetch = fetchMock;
-  await ReactTestRenderer.act(() => {
+  await ReactTestRenderer.act(async () => {
     view = ReactTestRenderer.create(<AuthScreen />);
   });
 });
@@ -54,6 +56,59 @@ beforeEach(async () => {
 afterEach(async () => {
   await ReactTestRenderer.act(() => view.unmount());
   globalThis.fetch = originalFetch;
+});
+
+async function openStoredAccount() {
+  await authSessionStorage.saveToken('session-A');
+  await ReactTestRenderer.act(async () => {
+    view.update(<AuthScreen key="restore" />);
+  });
+}
+
+test.each(['network', 'server'])('keeps the token and retries after a %s error', async kind => {
+  if (kind === 'network') fetchMock.mockRejectedValueOnce(new Error('offline'));
+  else fetchMock.mockResolvedValueOnce(response(null, '', 503));
+  fetchMock.mockResolvedValueOnce(response(user));
+  await openStoredAccount();
+  expect(await authSessionStorage.getToken()).toBe('session-A');
+  await ReactTestRenderer.act(async () => { button('Thử lại').props.onPress(); });
+  expect(texts()).toContain('Anna');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('clears a stored token when its own profile request returns 401', async () => {
+  fetchMock.mockResolvedValueOnce(response(null, '', 401));
+  await openStoredAccount();
+  expect(await authSessionStorage.getToken()).toBeNull();
+  expect(button('Đăng nhập')).toBeDefined();
+});
+
+test.each(['unmount', 'token change'])('ignores a stale restore 401 after %s', async reason => {
+  let finish!: (result: ReturnType<typeof response>) => void;
+  fetchMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await openStoredAccount();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  if (reason === 'unmount') await ReactTestRenderer.act(() => view.unmount());
+  else await authSessionStorage.saveToken('session-B');
+  await ReactTestRenderer.act(async () => { finish(response(null, '', 401)); });
+  expect(await authSessionStorage.getToken()).toBe(reason === 'unmount' ? 'session-A' : 'session-B');
+});
+
+test('keeps the new account when the previous profile responds after a switch', async () => {
+  let finish!: (result: ReturnType<typeof response>) => void;
+  fetchMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(response({ ...user, fullName: 'Bình' }));
+  await authSessionStorage.saveToken('session-A');
+  await ReactTestRenderer.act(async () => {
+    view.update(<AuthScreen sessionToken="session-A" />);
+  });
+  await authSessionStorage.saveToken('session-B');
+  await ReactTestRenderer.act(async () => {
+    view.update(<AuthScreen sessionToken="session-B" />);
+  });
+  await ReactTestRenderer.act(async () => { finish(response(null, '', 401)); });
+  expect(texts()).toContain('Bình');
+  expect(await authSessionStorage.getToken()).toBe('session-B');
 });
 
 test('registers and returns to sign-in without resending the password', async () => {
@@ -97,7 +152,7 @@ test('logs in and retrieves the protected profile with the Bearer token', async 
     }),
   );
   expect(texts()).toContain('Anna');
-  await ReactTestRenderer.act(() => button('Đăng xuất').props.onPress());
+  await ReactTestRenderer.act(async () => { button('Đăng xuất').props.onPress(); });
   expect(button('Đăng nhập')).toBeDefined();
 });
 

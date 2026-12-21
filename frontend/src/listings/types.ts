@@ -1,16 +1,19 @@
-export type Listing = {
+export type ListingSummary = {
   id: string;
   title: string;
-  description: string;
   provinceCity: string;
   wardCommune: string;
-  streetAddress: string;
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
+  photoUrls: string[];
+};
+
+export type Listing = ListingSummary & {
+  description: string;
+  streetAddress: string;
   furnished: boolean;
   petsAllowed: boolean;
-  photoUrls: string[];
 };
 
 export type ListingFilters = {

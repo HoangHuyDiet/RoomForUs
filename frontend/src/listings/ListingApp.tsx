@@ -13,15 +13,16 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../api/client';
 import AuthScreen from '../auth/AuthScreen';
-import { authSessionStorage } from '../auth/sessionStorage';
+import { useSavedListings } from './useSavedListings';
 import { publicListingApi } from './publicApi';
-import { isUnauthorized, savedListingApi } from './savedApi';
 import { SAMPLE_LISTINGS } from './sampleListings';
 import {
   EMPTY_FILTERS,
   filterListings,
   formatPriceInput,
+  parsePrice,
   type Listing,
+  type ListingSummary,
   type ListingFilters,
 } from './types';
 
@@ -38,7 +39,6 @@ const colors = {
   warning: '#9A6820',
 };
 
-const SAVED_LISTINGS_API_ENABLED = true;
 
 type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'account';
 type DataSource = 'loading' | 'api' | 'sample';
@@ -101,14 +101,12 @@ function RoomCard({
   saved = false,
   saving = false,
   onToggleSave,
-  showPetPolicy = true,
 }: {
-  listing: Listing;
+  listing: ListingSummary;
   onPress: () => void;
   saved?: boolean;
   saving?: boolean;
   onToggleSave?: () => void;
-  showPetPolicy?: boolean;
 }) {
   return (
     <Pressable
@@ -146,7 +144,7 @@ function RoomCard({
           <Text style={styles.metaText}>{listing.areaM2} m²</Text>
           <Text style={styles.metaDot}>•</Text>
           <Text style={styles.metaText}>Tối đa {listing.maxOccupants} người</Text>
-          {showPetPolicy ? <>
+          {'petsAllowed' in listing ? <>
             <Text style={styles.metaDot}>•</Text>
             <Text style={styles.metaText}>{listing.petsAllowed ? 'Cho nuôi thú cưng' : 'Không thú cưng'}</Text>
           </> : null}
@@ -205,7 +203,7 @@ function PriceField({
 function ListingAppContent() {
   const insets = useSafeAreaInsets();
   const [screen, setScreen] = useState<Screen>('list');
-  const [detailReturnScreen, setDetailReturnScreen] = useState<Screen>('list');
+  const [detailReturnScreen, setDetailReturnScreen] = useState<'list' | 'saved'>('list');
   const [filters, setFilters] = useState<ListingFilters>(EMPTY_FILTERS);
   const [draft, setDraft] = useState<ListingFilters>(EMPTY_FILTERS);
   const [searchText, setSearchText] = useState('');
@@ -216,59 +214,14 @@ function ListingAppContent() {
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [detailImageIndex, setDetailImageIndex] = useState(0);
-  const [token, setToken] = useState<string | null>(null);
-  const [savedListings, setSavedListings] = useState<Listing[]>([]);
-  const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set());
-  const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
-  const [savedLoading, setSavedLoading] = useState(false);
-  const [savedError, setSavedError] = useState('');
-  const savedRequestSequence = useRef(0);
+  const [pendingDetail, setPendingDetail] = useState<ListingSummary | null>(null);
+  const [detailError, setDetailError] = useState('');
+  const {
+    token, changeSession, savedListings, savedIds, savingIds,
+    savedLoading, savedError, refreshSaved, toggle, removeFromSaved,
+  } = useSavedListings();
   const pendingSearch = useRef<{ filters: ListingFilters } | null>(null);
   const detailRequestSequence = useRef(0);
-  const detailReturnScreenRef = useRef<Screen>('list');
-
-  useEffect(() => {
-    let active = true;
-    authSessionStorage.getToken().then(storedToken => {
-      if (active) setToken(storedToken);
-    }).catch(() => {
-      if (active) setToken(null);
-    });
-    return () => { active = false; };
-  }, []);
-
-  const loadSavedListings = useCallback(async (accessToken: string) => {
-    const requestSequence = ++savedRequestSequence.current;
-    setSavedLoading(true);
-    setSavedError('');
-    try {
-      const results = await savedListingApi.list(accessToken);
-      if (requestSequence !== savedRequestSequence.current) return;
-      setSavedListings(results);
-      setSavedIds(new Set(results.map(listing => listing.id)));
-    } catch (error) {
-      if (requestSequence !== savedRequestSequence.current) return;
-      setSavedError(error instanceof Error ? error.message : 'Không tải được tin đã lưu.');
-      if (isUnauthorized(error)) {
-        await authSessionStorage.clear();
-        setToken(null);
-        setSavedListings([]);
-        setSavedIds(new Set());
-      }
-    } finally {
-      if (requestSequence === savedRequestSequence.current) setSavedLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (token && SAVED_LISTINGS_API_ENABLED) loadSavedListings(token);
-    else {
-      savedRequestSequence.current += 1;
-      setSavedLoading(false);
-      setSavedListings([]);
-      setSavedIds(new Set());
-    }
-  }, [token, loadSavedListings]);
 
   const loadListings = useCallback(async (nextFilters: ListingFilters) => {
     // A retry with identical filters must still supersede the previous request.
@@ -324,83 +277,67 @@ function ListingAppContent() {
     loadListings(cleaned);
   }
 
-  async function openDetail(listing: Listing, returnTo: Screen = 'list') {
+  function openSaved() {
+    setScreen('saved');
+    refreshSaved();
+  }
+
+  function backFromDetail() {
+    detailRequestSequence.current += 1;
+    setDetailLoading(false);
+    setErrorMessage('');
+    setScreen(detailReturnScreen);
+  }
+
+  async function openDetail(listing: ListingSummary, returnTo: 'list' | 'saved', preview?: Listing) {
     const requestSequence = ++detailRequestSequence.current;
     setDetailReturnScreen(returnTo);
-    detailReturnScreenRef.current = returnTo;
-    setSelectedListing(listing);
+    setPendingDetail(listing);
+    setSelectedListing(preview ?? null);
+    setDetailError('');
     setDetailImageIndex(0);
     setScreen('detail');
-    if (dataSource === 'api' || returnTo === 'saved') {
-      try {
-        setDetailLoading(true);
-        const detail = await publicListingApi.detail(listing.id);
-        if (requestSequence !== detailRequestSequence.current) return;
-        setSelectedListing(detail);
-      } catch (error) {
-        if (requestSequence !== detailRequestSequence.current) return;
-        if (error instanceof ApiError && error.status === 404) {
-          setListings(current => current.filter(item => item.id !== listing.id));
-          removeFromSaved(listing.id);
-          if (savedLoading && token) loadSavedListings(token);
-          setSelectedListing(null);
-          setScreen('unavailable');
-          if (pendingSearch.current) loadListings(pendingSearch.current.filters);
-          return;
-        }
-        setErrorMessage('Không tải được thông tin chi tiết mới nhất. Đang hiển thị dữ liệu trong danh sách.');
-      } finally {
-        if (requestSequence === detailRequestSequence.current) setDetailLoading(false);
+    setDetailLoading(true);
+    try {
+      const detail = await publicListingApi.detail(listing.id);
+      if (requestSequence !== detailRequestSequence.current) return;
+      setDetailImageIndex(0);
+      setSelectedListing(detail);
+    } catch (error) {
+      if (requestSequence !== detailRequestSequence.current) return;
+      if (error instanceof ApiError && error.status === 404) {
+        setListings(current => current.filter(item => item.id !== listing.id));
+        removeFromSaved(listing.id);
+        if (savedLoading) refreshSaved();
+        setScreen('unavailable');
+        if (pendingSearch.current) loadListings(pendingSearch.current.filters);
+        return;
       }
+      setDetailError('Chưa tải được chi tiết phòng. Vui lòng thử lại.');
+    } finally {
+      if (requestSequence === detailRequestSequence.current) setDetailLoading(false);
     }
   }
 
-  function removeFromSaved(id: string) {
-    setSavedIds(current => {
-      const next = new Set(current);
-      next.delete(id);
-      return next;
-    });
-    setSavedListings(current => current.filter(item => item.id !== id));
+  function openPublicDetail(listing: Listing) {
+    if (dataSource === 'api') {
+      return openDetail(listing, 'list', listing);
+    } else {
+      setDetailReturnScreen('list');
+      setDetailError('');
+      setPendingDetail(null);
+      setSelectedListing(listing);
+      setDetailImageIndex(0);
+      setScreen('detail');
+    }
   }
 
-  async function toggleSaved(listing: Listing) {
-    if (!SAVED_LISTINGS_API_ENABLED || savedLoading) return;
-    const fromSaved = screen === 'saved' || (screen === 'detail' && detailReturnScreen === 'saved');
-    if (dataSource !== 'api' && !fromSaved) {
-      setErrorMessage('Tin JSON mẫu không thể lưu. Hãy kết nối backend để lưu tin thật.');
-      return;
-    }
+  function toggleSaved(listing: ListingSummary) {
     if (!token) {
-      setErrorMessage('Đăng nhập để lưu và xem tin đã lưu.');
       setScreen('account');
       return;
     }
-    if (savingIds.has(listing.id)) return;
-    const removing = savedIds.has(listing.id);
-    setSavingIds(current => new Set(current).add(listing.id));
-    setErrorMessage('');
-    try {
-      if (removing) await savedListingApi.remove(token, listing.id);
-      else await savedListingApi.save(token, listing.id);
-      savedRequestSequence.current += 1;
-      if (removing) {
-        removeFromSaved(listing.id);
-      } else {
-        setSavedIds(current => new Set(current).add(listing.id));
-        setSavedListings(current => [listing, ...current.filter(item => item.id !== listing.id)]);
-      }
-      if (screen === 'saved' && !removing) loadSavedListings(token);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Không thể cập nhật tin đã lưu.');
-      if (isUnauthorized(error)) {
-        await authSessionStorage.clear();
-        setToken(null);
-        setScreen('account');
-      }
-    } finally {
-      setSavingIds(current => { const next = new Set(current); next.delete(listing.id); return next; });
-    }
+    return toggle(listing);
   }
 
   const filteredSamples = dataSource === 'sample';
@@ -452,7 +389,7 @@ function ListingAppContent() {
                 selected={!filters.area && !filters.minPrice && !filters.maxPrice && filters.occupants === null && filters.petsAllowed === null}
                 onPress={() => applyFilters(EMPTY_FILTERS)}
               />
-              <Choice label="Dưới 3 triệu" selected={filters.maxPrice === '3000000'} onPress={() => applyFilters({ ...EMPTY_FILTERS, maxPrice: '3000000' })} />
+              <Choice label="Tối đa 3 triệu" selected={filters.maxPrice === '3000000'} onPress={() => applyFilters({ ...EMPTY_FILTERS, maxPrice: '3000000' })} />
               <Choice label="Cho nuôi thú cưng" selected={filters.petsAllowed === true} onPress={() => applyFilters({ ...EMPTY_FILTERS, petsAllowed: true })} />
             </ScrollView>
 
@@ -477,7 +414,7 @@ function ListingAppContent() {
                 </Pressable>
               </View>
             )}
-            {!filteredSamples && errorMessage ? <Text accessibilityRole="alert" style={styles.listOperationError}>{errorMessage}</Text> : null}
+            {!filteredSamples && (errorMessage || savedError) ? <Text accessibilityRole="alert" style={styles.listOperationError}>{errorMessage || savedError}</Text> : null}
             {!loading && !listings.length && (dataSource === 'api' || dataSource === 'sample') ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyTitle}>Chưa có phòng phù hợp</Text>
@@ -491,8 +428,8 @@ function ListingAppContent() {
                 listing={listing}
                 saved={savedIds.has(listing.id)}
                 saving={savedLoading || savingIds.has(listing.id)}
-                onToggleSave={SAVED_LISTINGS_API_ENABLED ? () => toggleSaved(listing) : undefined}
-                onPress={() => openDetail(listing)}
+                onToggleSave={!filteredSamples ? () => toggleSaved(listing) : undefined}
+                onPress={() => openPublicDetail(listing)}
               />
             ))}
             {loading && !listings.length && (
@@ -500,7 +437,7 @@ function ListingAppContent() {
             )}
             <View style={styles.listEndSpace} />
           </ScrollView>
-          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} showSaved={SAVED_LISTINGS_API_ENABLED} />}
+          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onSaved={openSaved} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
       ) : null}
 
@@ -517,37 +454,47 @@ function ListingAppContent() {
         />
       ) : null}
 
+      {screen === 'detail' && !selectedListing && pendingDetail ? (
+        <View style={styles.unavailableScreen}>
+          <Text style={styles.emptyTitle}>{pendingDetail.title}</Text>
+          {detailLoading ? (
+            <ActivityIndicator accessibilityLabel="Đang tải chi tiết phòng" color={colors.green} />
+          ) : (
+            <>
+              <Text accessibilityRole="alert" style={styles.emptyText}>{detailError}</Text>
+              <ActionButton label="Thử lại" onPress={() => openDetail(pendingDetail, detailReturnScreen)} />
+            </>
+          )}
+          <ActionButton label="Quay lại danh sách" secondary onPress={backFromDetail} />
+        </View>
+      ) : null}
+
       {screen === 'detail' && selectedListing ? (
         <DetailScreen
           listing={selectedListing}
           imageIndex={detailImageIndex}
           onImageIndex={setDetailImageIndex}
-          onBack={() => {
-            detailRequestSequence.current += 1;
-            setDetailLoading(false);
-            setErrorMessage('');
-            setScreen(detailReturnScreen);
-          }}
+          onBack={backFromDetail}
           topInset={insets.top}
           bottomInset={insets.bottom}
           loading={detailLoading}
           saved={savedIds.has(selectedListing.id)}
           saving={savedLoading || savingIds.has(selectedListing.id)}
           onToggleSave={() => toggleSaved(selectedListing)}
-          message={errorMessage}
-          showSaveAction={SAVED_LISTINGS_API_ENABLED}
+          message={detailError || savedError}
+          showSaveAction={pendingDetail !== null}
         />
       ) : null}
 
       {screen === 'unavailable' ? (
         <UnavailableListingScreen
-          onBack={() => setScreen(detailReturnScreenRef.current)}
+          onBack={backFromDetail}
           topInset={insets.top}
           bottomInset={insets.bottom}
         />
       ) : null}
 
-      {screen === 'saved' && SAVED_LISTINGS_API_ENABLED ? (
+      {screen === 'saved' ? (
         <SavedScreen
           listings={savedListings}
           loading={savedLoading}
@@ -558,7 +505,7 @@ function ListingAppContent() {
           onSignIn={() => setScreen('account')}
           onOpen={listing => openDetail(listing, 'saved')}
           onToggleSave={listing => toggleSaved(listing)}
-          onRetry={() => token ? loadSavedListings(token) : undefined}
+          onRetry={refreshSaved}
           onSearch={() => setScreen('list')}
           topInset={insets.top}
           bottomInset={insets.bottom}
@@ -570,8 +517,10 @@ function ListingAppContent() {
           <View style={[styles.accountHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
             <Text style={styles.brand}>RoomForUs</Text>
           </View>
-          <View style={styles.flex}><AuthScreen onSessionTokenChange={setToken} /></View>
-          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onSaved={() => setScreen('saved')} onAccount={() => setScreen('account')} bottomInset={insets.bottom} showSaved={SAVED_LISTINGS_API_ENABLED} />}
+          <View style={styles.flex}>
+            <AuthScreen sessionToken={token} onSessionTokenChange={changeSession} />
+          </View>
+          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onSaved={openSaved} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
       ) : null}
     </View>
@@ -612,15 +561,15 @@ function SavedScreen({
   topInset,
   bottomInset,
 }: {
-  listings: Listing[];
+  listings: ListingSummary[];
   loading: boolean;
   error: string;
   token: string | null;
   savedIds: Set<string>;
   savingIds: Set<string>;
   onSignIn: () => void;
-  onOpen: (listing: Listing) => void;
-  onToggleSave: (listing: Listing) => void;
+  onOpen: (listing: ListingSummary) => void;
+  onToggleSave: (listing: ListingSummary) => void;
   onRetry: () => void;
   onSearch: () => void;
   topInset: number;
@@ -654,7 +603,6 @@ function SavedScreen({
               listing={listing}
               saved={savedIds.has(listing.id)}
               saving={savingIds.has(listing.id)}
-              showPetPolicy={false}
               onToggleSave={() => onToggleSave(listing)}
               onPress={() => onOpen(listing)}
             />
@@ -667,7 +615,7 @@ function SavedScreen({
           </View>
         )}
       </ScrollView>
-      <BottomBar active="saved" onSearch={onSearch} onSaved={() => {}} onAccount={onSignIn} bottomInset={bottomInset} />
+      <BottomBar active="saved" onSearch={onSearch} onSaved={onRetry} onAccount={onSignIn} bottomInset={bottomInset} />
     </View>
   );
 }
@@ -691,6 +639,10 @@ function FilterScreen({
   topInset: number;
   bottomInset: number;
 }) {
+  const min = parsePrice(filters.minPrice);
+  const max = parsePrice(filters.maxPrice);
+  const invalidPrice = min !== undefined && max !== undefined && min > max;
+
   function update(patch: Partial<ListingFilters>) {
     onChange({ ...filters, ...patch });
   }
@@ -726,7 +678,9 @@ function FilterScreen({
           <PriceField label="Từ" value={filters.minPrice} onChangeText={minPrice => update({ minPrice })} />
           <PriceField label="Đến" value={filters.maxPrice} onChangeText={maxPrice => update({ maxPrice })} />
         </View>
-        <Text style={styles.helperText}>Giá thuê tính theo đồng Việt Nam.</Text>
+        {invalidPrice ? (
+          <Text accessibilityRole="alert" style={styles.listOperationError}>Giá tối thiểu không được lớn hơn giá tối đa.</Text>
+        ) : <Text style={styles.helperText}>Giá thuê tính theo đồng Việt Nam.</Text>}
 
         <Text style={styles.formSection}>Số người ở</Text>
         <View style={styles.optionsRow}>
@@ -752,7 +706,7 @@ function FilterScreen({
       <View style={[styles.filterFooter, { paddingBottom: Math.max(bottomInset, 12) }]}>
         <ActionButton label="Đặt lại" secondary onPress={onReset} />
         <View style={styles.footerSpacer} />
-          <ActionButton label={loading ? 'Đang tìm...' : 'Áp dụng bộ lọc'} onPress={onApply} disabled={loading} />
+        <ActionButton label={loading ? 'Đang tìm...' : 'Áp dụng bộ lọc'} onPress={onApply} disabled={loading || invalidPrice} />
       </View>
     </View>
   );
@@ -892,14 +846,12 @@ function BottomBar({
   onSaved,
   onAccount,
   bottomInset,
-  showSaved = true,
 }: {
   active: 'search' | 'saved' | 'account';
   onSearch: () => void;
   onSaved: () => void;
   onAccount: () => void;
   bottomInset: number;
-  showSaved?: boolean;
 }) {
   return (
     <View style={[styles.bottomBar, { paddingBottom: Math.max(bottomInset, 6) }]}>
@@ -907,10 +859,10 @@ function BottomBar({
         <Text style={[styles.tabGlyph, active === 'search' && styles.tabActive]}>⌕</Text>
         <Text style={[styles.tabLabel, active === 'search' && styles.tabActive]}>Tìm phòng</Text>
       </Pressable>
-      {showSaved ? <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'saved' && styles.tabActive]}>{active === 'saved' ? '♥' : '♡'}</Text>
         <Text style={[styles.tabLabel, active === 'saved' && styles.tabActive]}>Đã lưu</Text>
-      </Pressable> : null}
+      </Pressable>
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'account' }} onPress={onAccount} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'account' && styles.tabActive]}>◯</Text>
         <Text style={[styles.tabLabel, active === 'account' && styles.tabActive]}>Tài khoản</Text>

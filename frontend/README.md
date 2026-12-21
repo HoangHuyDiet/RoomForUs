@@ -90,7 +90,14 @@ npm.cmd run android
 
 Nếu `adb` chưa có trong PATH, dùng `& "$env:ANDROID_HOME\platform-tools\adb.exe"` để chạy hai lệnh ADB. Bản debug gọi API qua cổng USB đã ánh xạ. Với bản release, đặt URL HTTPS của backend trong `src/config/api.ts` trước khi build.
 
-Tạo hai tài khoản với hai email thử nghiệm khác nhau. Đăng nhập tài khoản thứ nhất, kiểm tra thông tin trên màn **Tài khoản**, đăng xuất, rồi lặp lại với tài khoản còn lại. Màn **Tài khoản** đọc dữ liệu từ API được bảo vệ bằng Bearer JWT. Phiên đăng nhập được giữ trong bộ nhớ và kết thúc khi app đóng hẳn.
+Tạo hai tài khoản với hai email thử nghiệm khác nhau. Đăng nhập tài khoản thứ nhất, kiểm tra thông tin trên màn **Tài khoản**, đăng xuất, rồi lặp lại với tài khoản còn lại. Màn **Tài khoản** đọc dữ liệu từ API được bảo vệ bằng Bearer JWT. Ứng dụng lưu token trong AsyncStorage để khôi phục phiên khi mở lại. Nếu mất mạng khi mở **Tài khoản**, kết nối lại và nhấn **Thử lại**. Đăng xuất hoặc phản hồi 401 của phiên hiện tại sẽ xóa token.
+
+## Kiểm tra phòng đã lưu trên Android
+
+1. Dùng tài khoản A, chọn **Tối đa 3 triệu**, mở một phòng và nhấn **Lưu phòng**. Kiểm tra phòng xuất hiện trong **Đã lưu** sau khi đóng và mở lại app trong thời hạn của token.
+2. Đăng xuất rồi đăng nhập bằng B. Kiểm tra danh sách của B độc lập với A. Quay lại A, bỏ lưu và kiểm tra phòng biến mất.
+3. Lưu một phòng còn công khai. Dùng tài khoản chủ phòng đóng tin trên thiết bị khác. Chuyển từ **Tìm phòng** sang **Đã lưu** và xác nhận tin đã đóng biến mất sau khi tải xong.
+4. Sau khi đã tải danh sách, ngắt kết nối backend và mở chi tiết từ **Đã lưu**. Kiểm tra app báo lỗi và không tự điền nội thất hay chính sách thú cưng. Kết nối lại và nhấn **Thử lại** để xem chi tiết.
 
 > **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
 
