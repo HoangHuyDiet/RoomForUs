@@ -28,7 +28,7 @@ public class ViewingRequestServiceImpl implements ViewingRequestService {
     public ViewingRequestResponse create(UUID requesterId, UUID listingId, ViewingRequestRequest input) {
         log.info("(create) requester: {}, listing: {}", requesterId, listingId);
 
-        var listing = listings.findById(listingId)
+        var listing = listings.lockById(listingId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
 
         if (listing.getStatus() != Listing.Status.PUBLISHED) {
@@ -49,6 +49,11 @@ public class ViewingRequestServiceImpl implements ViewingRequestService {
 
         if (input.hasPets() && !listing.isPetsAllowed()) {
             throw new BusinessException(ErrorCode.VIEWING_PETS_NOT_ALLOWED);
+        }
+
+        if (viewingRequests.existsByListingIdAndRequesterIdAndPreferredAtAndStatus(
+                listingId, requesterId, input.preferredAt(), ViewingRequest.Status.PENDING)) {
+            throw new BusinessException(ErrorCode.VIEWING_DUPLICATE_REQUEST);
         }
 
         var request = new ViewingRequest();

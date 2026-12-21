@@ -120,6 +120,41 @@ class ViewingRequestFlowTest {
     }
 
     @Test
+    void rejectsDuplicatePendingRequestForSameListingAndTime() throws Exception {
+        UUID ownerId = userId();
+        Listing listing = listing(ownerId, Listing.Status.PUBLISHED, 3, true);
+        UUID requesterId = userId();
+        Instant preferredAt = Instant.now().plus(2, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS);
+
+        http.perform(post("/api/v1/listings/" + listing.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInput(preferredAt, 2, false)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+
+        http.perform(post("/api/v1/listings/" + listing.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInput(preferredAt, 2, false)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("VIEWING_DUPLICATE_REQUEST"));
+
+        long countForSlot = viewingRequests.findAll().stream()
+                .filter(vr -> vr.getListingId().equals(listing.getId()) && vr.getRequesterId().equals(requesterId))
+                .count();
+        assertThat(countForSlot).isEqualTo(1);
+
+        // Different viewing time on the same listing is still allowed
+        http.perform(post("/api/v1/listings/" + listing.getId() + "/viewing-requests")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validInput(preferredAt.plus(2, ChronoUnit.HOURS), 2, false)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+    }
+
+    @Test
     void unauthenticatedRequestIsUnauthorized() throws Exception {
         UUID ownerId = userId();
         Listing listing = listing(ownerId, Listing.Status.PUBLISHED, 2, true);

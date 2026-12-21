@@ -38,8 +38,6 @@ function write(token: string, path: string, method: string, body: unknown) {
 }
 
 export const listingApi = {
-  published: (id: string) =>
-    request<Listing>('/listings/' + id, {}),
   uploadImage: (
     token: string,
     file: { uri: string; type: string; name: string },

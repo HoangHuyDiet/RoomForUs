@@ -24,7 +24,8 @@ public enum ErrorCode {
     VIEWING_EXCEEDS_OCCUPANTS(MessageKeyConstant.VIEWING_EXCEEDS_OCCUPANTS, HttpStatus.BAD_REQUEST),
     VIEWING_PETS_NOT_ALLOWED(MessageKeyConstant.VIEWING_PETS_NOT_ALLOWED, HttpStatus.BAD_REQUEST),
     VIEWING_SELF_REQUEST(MessageKeyConstant.VIEWING_SELF_REQUEST, HttpStatus.FORBIDDEN),
-    VIEWING_NOT_PUBLISHED(MessageKeyConstant.VIEWING_NOT_PUBLISHED, HttpStatus.BAD_REQUEST);
+    VIEWING_NOT_PUBLISHED(MessageKeyConstant.VIEWING_NOT_PUBLISHED, HttpStatus.BAD_REQUEST),
+    VIEWING_DUPLICATE_REQUEST(MessageKeyConstant.VIEWING_DUPLICATE_REQUEST, HttpStatus.CONFLICT);
 
     private final String messageKey;
     private final HttpStatus status;

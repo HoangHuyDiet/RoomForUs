@@ -23,6 +23,7 @@ public final class MessageKeyConstant {
     public static final String VIEWING_PETS_NOT_ALLOWED = "viewing.pets-not-allowed";
     public static final String VIEWING_SELF_REQUEST = "viewing.self-request";
     public static final String VIEWING_NOT_PUBLISHED = "viewing.not-published";
+    public static final String VIEWING_DUPLICATE_REQUEST = "viewing.duplicate-request";
 
     private MessageKeyConstant() {
     }

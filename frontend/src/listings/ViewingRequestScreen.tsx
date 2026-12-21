@@ -13,9 +13,9 @@ import {
   View,
 } from 'react-native';
 import { ApiError } from '../api/client';
-import { listingApi } from './api';
 import type { Listing } from './api';
 import { viewingApi } from './viewingApi';
+import type { ViewingRequest } from './viewingApi';
 
 export type ViewingListingSummary = Pick<
   Listing,
@@ -29,9 +29,11 @@ export type ViewingListingSummary = Pick<
 
 type Props = {
   token: string;
+  listing: ViewingListingSummary;
   onBack: () => void;
   onExpired: () => void;
-  initialListing?: ViewingListingSummary;
+  topInset?: number;
+  bottomInset?: number;
 };
 
 const colors = {
@@ -94,13 +96,13 @@ export function parseLocalViewingDate(
 
 export default function ViewingRequestScreen({
   token,
+  listing,
   onBack,
   onExpired,
-  initialListing,
+  topInset = 0,
+  bottomInset = 0,
 }: Props) {
   const defaults = useRef(localDefaults()).current;
-  const [listingId, setListingId] = useState(initialListing?.id ?? '');
-  const [listing, setListing] = useState<ViewingListingSummary | null>(null);
   const [date, setDate] = useState(defaults.date);
   const [time, setTime] = useState(defaults.time);
   const [occupants, setOccupants] = useState('1');
@@ -108,9 +110,15 @@ export default function ViewingRequestScreen({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [submittedRequest, setSubmittedRequest] =
+    useState<ViewingRequest | null>(null);
   const pending = useRef(false);
-  const activeListing = initialListing ?? listing;
+
+  useEffect(() => {
+    setSubmittedRequest(null);
+    setError('');
+    setHasPets(false);
+  }, [listing.id]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
@@ -126,7 +134,6 @@ export default function ViewingRequestScreen({
   }, [onBack]);
 
   async function reportFailure(failure: unknown) {
-    setNotice('');
     if (failure instanceof ApiError && failure.status === 401) {
       onExpired();
       return;
@@ -134,55 +141,17 @@ export default function ViewingRequestScreen({
     setError(failure instanceof Error ? failure.message : 'Vui lòng thử lại.');
   }
 
-  function handleListingIdChange(value: string) {
-    setListingId(value);
-    if (listing && value.trim() !== listing.id) {
-      setListing(null);
-      setHasPets(false);
-    }
-    setError('');
-    setNotice('');
-  }
-
-  async function loadListing() {
-    if (pending.current) return;
-    setError('');
-    setNotice('');
-    const id = listingId.trim();
-    if (!id) {
-      setError('Nhập mã tin phòng.');
-      return;
-    }
-    pending.current = true;
-    setBusy(true);
-    setListing(null);
-    setHasPets(false);
-    try {
-      setListing(await listingApi.published(id));
-    } catch (failure) {
-      await reportFailure(failure);
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
-
   async function submit() {
-    if (
-      pending.current ||
-      !activeListing ||
-      (!initialListing && listingId.trim() !== activeListing.id)
-    ) {
+    if (pending.current || submittedRequest) {
       return;
     }
     setError('');
-    setNotice('');
     const count = Number(occupants);
     if (!/^\d+$/.test(occupants) || count < 1) {
       setError('Số người ở phải là số nguyên dương.');
       return;
     }
-    if (!activeListing.petsAllowed && hasPets) {
+    if (!listing.petsAllowed && hasPets) {
       setError('Tin này không cho phép mang theo thú cưng.');
       return;
     }
@@ -204,22 +173,20 @@ export default function ViewingRequestScreen({
       setError('Thời gian xem phòng phải ở trong tương lai.');
       return;
     }
-    if (count > activeListing.maxOccupants) {
-      setError(
-        `Tin này chỉ cho phép tối đa ${activeListing.maxOccupants} người ở.`,
-      );
+    if (count > listing.maxOccupants) {
+      setError(`Tin này chỉ cho phép tối đa ${listing.maxOccupants} người ở.`);
       return;
     }
     pending.current = true;
     setBusy(true);
     try {
-      const saved = await viewingApi.create(token, activeListing.id, {
+      const saved = await viewingApi.create(token, listing.id, {
         preferredAt: preferredAt.toISOString(),
         occupantCount: count,
         hasPets,
         note: note.trim(),
       });
-      setNotice(`Yêu cầu đã được gửi với trạng thái ${saved.status}.`);
+      setSubmittedRequest(saved);
     } catch (failure) {
       await reportFailure(failure);
     } finally {
@@ -233,64 +200,102 @@ export default function ViewingRequestScreen({
       style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView contentContainerStyle={styles.content}>
-        <Pressable accessibilityRole="button" onPress={onBack} style={styles.back}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingTop: Math.max(topInset, 12) + 12,
+            paddingBottom: Math.max(bottomInset, 16) + 16,
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Quay lại chi tiết phòng"
+          hitSlop={8}
+          onPress={() => {
+            if (!pending.current) onBack();
+          }}
+          style={styles.back}
+        >
           <Text style={styles.link}>← Quay lại</Text>
         </Pressable>
-        <Text accessibilityRole="header" style={styles.title}>Yêu cầu xem phòng</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          Yêu cầu xem phòng
+        </Text>
 
-        {!initialListing ? (
-          <>
-            <View style={styles.field}>
-              <Text style={styles.label}>Mã tin công khai</Text>
-              <TextInput
-                accessibilityLabel="Mã tin công khai"
-                value={listingId}
-                onChangeText={handleListingIdChange}
-                placeholder="Dán mã UUID của tin"
-                placeholderTextColor={colors.muted}
-                style={styles.input}
-                editable={!busy}
-              />
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Tải tin công khai"
-              disabled={busy}
-              onPress={loadListing}
-              style={[styles.action, busy && styles.disabled]}
-            >
-              {busy && !activeListing ? (
-                <ActivityIndicator color={colors.white} />
-              ) : (
-                <Text style={styles.actionText}>Tải tin công khai</Text>
-              )}
-            </Pressable>
-          </>
-        ) : null}
-
-        {activeListing ? (
+        {submittedRequest ? (
           <View style={styles.listing}>
-            <Text style={styles.listingTitle}>{activeListing.title}</Text>
+            <Text style={styles.confirmBadge}>Đã gửi yêu cầu</Text>
+            <Text style={styles.listingTitle}>{listing.title}</Text>
             <Text style={styles.description}>
-              {activeListing.wardCommune}, {activeListing.provinceCity}
+              {listing.wardCommune}, {listing.provinceCity}
+            </Text>
+            <Text accessibilityRole="alert" style={styles.notice}>
+              {`Yêu cầu đã được gửi với trạng thái ${submittedRequest.status}.`}
             </Text>
             <Text style={styles.description}>
-              Tối đa {activeListing.maxOccupants} người · Thú cưng{' '}
-              {activeListing.petsAllowed ? 'được phép' : 'không được phép'}
+              {`Thời gian hẹn: ${date.trim()} ${time.trim()}`}
+            </Text>
+            <Text style={styles.description}>
+              {`Số người ở: ${submittedRequest.occupantCount} · Thú cưng: ${submittedRequest.hasPets ? 'Có' : 'Không'}`}
+            </Text>
+            {submittedRequest.note ? (
+              <Text style={styles.description}>
+                {`Ghi chú: ${submittedRequest.note}`}
+              </Text>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Quay lại chi tiết phòng"
+              onPress={onBack}
+              style={[styles.action, styles.confirmAction]}
+            >
+              <Text style={styles.actionText}>Quay lại chi tiết phòng</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.listing}>
+            <Text style={styles.listingTitle}>{listing.title}</Text>
+            <Text style={styles.description}>
+              {listing.wardCommune}, {listing.provinceCity}
+            </Text>
+            <Text style={styles.description}>
+              Tối đa {listing.maxOccupants} người · Thú cưng{' '}
+              {listing.petsAllowed ? 'được phép' : 'không được phép'}
             </Text>
 
             <View style={styles.field}>
               <Text style={styles.label}>Ngày xem (YYYY-MM-DD)</Text>
-              <TextInput accessibilityLabel="Ngày xem" value={date} onChangeText={setDate} style={styles.input} editable={!busy} />
+              <TextInput
+                accessibilityLabel="Ngày xem"
+                value={date}
+                onChangeText={setDate}
+                style={styles.input}
+                editable={!busy}
+              />
             </View>
             <View style={styles.field}>
               <Text style={styles.label}>Giờ xem (HH:mm)</Text>
-              <TextInput accessibilityLabel="Giờ xem" value={time} onChangeText={setTime} style={styles.input} editable={!busy} />
+              <TextInput
+                accessibilityLabel="Giờ xem"
+                value={time}
+                onChangeText={setTime}
+                style={styles.input}
+                editable={!busy}
+              />
             </View>
             <View style={styles.field}>
               <Text style={styles.label}>Số người ở</Text>
-              <TextInput accessibilityLabel="Số người ở" value={occupants} onChangeText={setOccupants} keyboardType="number-pad" style={styles.input} editable={!busy} />
+              <TextInput
+                accessibilityLabel="Số người ở"
+                value={occupants}
+                onChangeText={setOccupants}
+                keyboardType="number-pad"
+                style={styles.input}
+                editable={!busy}
+              />
             </View>
             <View style={styles.switchRow}>
               <Text style={styles.label}>Mang theo thú cưng</Text>
@@ -316,9 +321,9 @@ export default function ViewingRequestScreen({
               />
             </View>
             {error ? (
-              <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
-            ) : notice ? (
-              <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
             ) : null}
             <Pressable
               accessibilityRole="button"
@@ -327,17 +332,13 @@ export default function ViewingRequestScreen({
               onPress={submit}
               style={[styles.action, busy && styles.disabled]}
             >
-              {busy ? <ActivityIndicator color={colors.white} /> : <Text style={styles.actionText}>Gửi yêu cầu xem</Text>}
+              {busy ? (
+                <ActivityIndicator color={colors.white} />
+              ) : (
+                <Text style={styles.actionText}>Gửi yêu cầu xem</Text>
+              )}
             </Pressable>
           </View>
-        ) : (
-          <>
-            {error ? (
-              <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
-            ) : notice ? (
-              <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>
-            ) : null}
-          </>
         )}
       </ScrollView>
     </KeyboardAvoidingView>
@@ -347,20 +348,68 @@ export default function ViewingRequestScreen({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 30 },
-  back: { alignSelf: 'flex-start', paddingVertical: 8, marginBottom: 8 },
+  back: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    marginBottom: 8,
+  },
   link: { color: colors.green, fontWeight: '700', fontSize: 14 },
   title: { color: colors.ink, fontSize: 30, fontWeight: '800', marginBottom: 20 },
-  listing: { marginTop: 18, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, padding: 16 },
+  listing: {
+    marginTop: 8,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    padding: 16,
+  },
+  confirmBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.soft,
+    color: colors.green,
+    fontSize: 12,
+    fontWeight: '700',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
   listingTitle: { color: colors.ink, fontSize: 20, fontWeight: '800' },
   description: { color: colors.muted, fontSize: 14, marginTop: 6, lineHeight: 20 },
   field: { marginTop: 14 },
   label: { color: colors.ink, fontSize: 14, fontWeight: '700', marginBottom: 8 },
-  input: { minHeight: 52, borderWidth: 1, borderColor: colors.border, borderRadius: 14, color: colors.ink, backgroundColor: colors.white, paddingHorizontal: 15, fontSize: 16 },
+  input: {
+    minHeight: 52,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    color: colors.ink,
+    backgroundColor: colors.white,
+    paddingHorizontal: 15,
+    fontSize: 16,
+  },
   note: { minHeight: 96, textAlignVertical: 'top', paddingTop: 12 },
-  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 },
-  action: { minHeight: 54, borderRadius: 14, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  switchRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 14,
+  },
+  action: {
+    minHeight: 54,
+    borderRadius: 14,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
+  },
+  confirmAction: { marginTop: 20 },
   disabled: { opacity: 0.7 },
   actionText: { color: colors.white, fontSize: 16, fontWeight: '700' },
   error: { color: colors.error, marginTop: 12, fontSize: 14 },
-  notice: { color: colors.green, marginTop: 12, fontSize: 14 },
+  notice: { color: colors.green, marginTop: 12, fontSize: 15, fontWeight: '700' },
 });
