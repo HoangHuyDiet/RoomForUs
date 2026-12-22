@@ -8,7 +8,7 @@ import ViewingRequestScreen from '../src/listings/ViewingRequestScreen';
 
 jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(),
-}), { virtual: true });
+}));
 
 const fetchMock = jest.fn();
 const originalFetch = globalThis.fetch;
@@ -65,6 +65,26 @@ async function openStoredAccount() {
     view.update(<AuthScreen key="restore" />);
   });
 }
+
+test('validates and saves the account phone number', async () => {
+  fetchMock.mockResolvedValueOnce(response(user));
+  await openStoredAccount();
+  ReactTestRenderer.act(() => field('Số điện thoại').props.onChangeText('123'));
+  ReactTestRenderer.act(() => button('Lưu số điện thoại').props.onPress());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  ReactTestRenderer.act(() => field('Số điện thoại').props.onChangeText('+84912345678'));
+  fetchMock.mockResolvedValueOnce(response({ ...user, phone: '+84912345678' }));
+  await ReactTestRenderer.act(async () => button('Lưu số điện thoại').props.onPress());
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    expect.stringMatching(/\/auth\/me\/phone$/),
+    expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ phone: '+84912345678' }),
+    }),
+  );
+  expect(field('Số điện thoại').props.value).toBe('+84912345678');
+  expect(texts()).toContain('Đã lưu số điện thoại.');
+});
 
 test.each(['network', 'server'])('keeps the token and retries after a %s error', async kind => {
   if (kind === 'network') fetchMock.mockRejectedValueOnce(new Error('offline'));
@@ -180,6 +200,146 @@ test('keeps sign-in visible and displays an invalid credentials response', async
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(texts()).toContain('Email hoặc mật khẩu chưa đúng.');
   expect(button('Đăng nhập')).toBeDefined();
+});
+
+const sourceListing = {
+  id: 'source',
+  title: 'Phòng nguồn',
+  description: 'Gần công viên',
+  provinceCity: 'Hà Nội',
+  wardCommune: 'Cầu Giấy',
+  streetAddress: '8 Đường A',
+  monthlyRent: 2200000,
+  areaM2: 20.5,
+  maxOccupants: 2,
+  furnished: true,
+  petsAllowed: true,
+  photos: [
+    { imageUrl: 'https://example.test/second.jpg', sortOrder: 1 },
+    { imageUrl: 'https://example.test/first.jpg', sortOrder: 0 },
+  ],
+};
+
+async function openOwnerListings(status: string) {
+  fetchMock
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(
+      response({
+        items: [{ ...sourceListing, status }],
+        page: 0,
+        totalPages: 1,
+      }),
+    );
+  await openStoredAccount();
+  await ReactTestRenderer.act(async () =>
+    button('Tin của tôi').props.onPress(),
+  );
+  ReactTestRenderer.act(() => button('Sao chép tin').props.onPress());
+}
+
+test.each(['DRAFT', 'PUBLISHED', 'CLOSED'])(
+  'prefills a new form from a %s listing and discards it without saving',
+  async status => {
+    await openOwnerListings(status);
+    expect(field('Tiêu đề tin').props.value).toBe(sourceListing.title);
+    expect(field('Mô tả phòng').props.value).toBe(sourceListing.description);
+    expect(field('Tỉnh / Thành phố').props.value).toBe(
+      sourceListing.provinceCity,
+    );
+    expect(field('Phường / Xã').props.value).toBe(sourceListing.wardCommune);
+    expect(field('Số nhà và tên đường').props.value).toBe(
+      sourceListing.streetAddress,
+    );
+    expect(field('Giá thuê mỗi tháng (VND)').props.value).toBe('2200000');
+    expect(field('Diện tích (m²)').props.value).toBe('20.5');
+    expect(field('Số người ở tối đa').props.value).toBe('2');
+    expect(
+      view.root.findAllByType(Image).map(image => image.props.source.uri),
+    ).toEqual([
+      'https://example.test/first.jpg',
+      'https://example.test/second.jpg',
+    ]);
+    const back = view.root.findAll(
+      node =>
+        typeof node.props.onPress === 'function' &&
+        node
+          .findAllByType(Text)
+          .some(label => label.props.children === '‹ Quay lại'),
+    )[0];
+    ReactTestRenderer.act(() => back.props.onPress());
+    expect(texts()).toContain('Tin của tôi');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('retains changes after a failed copy save and retries as a new draft', async () => {
+  await openOwnerListings('CLOSED');
+  ReactTestRenderer.act(() => {
+    field('Tiêu đề tin').props.onChangeText('Phòng bản sao');
+    field('Giá thuê mỗi tháng (VND)').props.onChangeText('2400000');
+    button('Bỏ ảnh 1').props.onPress();
+  });
+  let resolveSave!: (result: ReturnType<typeof response>) => void;
+  fetchMock.mockReturnValueOnce(
+    new Promise(resolve => {
+      resolveSave = resolve;
+    }),
+  );
+  ReactTestRenderer.act(() => button('Lưu bản nháp').props.onPress());
+  expect(button('Lưu bản nháp').props.disabled).toBe(true);
+  await ReactTestRenderer.act(async () =>
+    resolveSave(response(null, 'Không thể lưu bản nháp.', 400)),
+  );
+  expect(texts()).toContain('Không thể lưu bản nháp.');
+  expect(field('Giá thuê mỗi tháng (VND)').props.value).toBe('2400000');
+  const photos = [
+    { imageUrl: 'https://example.test/second.jpg', sortOrder: 0 },
+  ];
+  const copy = {
+    ...sourceListing,
+    id: 'copy',
+    title: 'Phòng bản sao',
+    monthlyRent: 2400000,
+    photos,
+    status: 'DRAFT',
+  };
+  fetchMock
+    .mockResolvedValueOnce(response(copy, '', 201))
+    .mockResolvedValueOnce(
+      response({
+        items: [copy, { ...sourceListing, status: 'CLOSED' }],
+        page: 0,
+        totalPages: 1,
+      }),
+    );
+  await ReactTestRenderer.act(async () =>
+    button('Lưu bản nháp').props.onPress(),
+  );
+  const [url, options] = fetchMock.mock.calls[3];
+  expect(url).toMatch(/\/api\/v1\/listings$/);
+  expect(options.method).toBe('POST');
+  expect(JSON.parse(options.body)).toEqual({
+    title: copy.title,
+    description: copy.description,
+    provinceCity: copy.provinceCity,
+    wardCommune: copy.wardCommune,
+    streetAddress: copy.streetAddress,
+    monthlyRent: copy.monthlyRent,
+    areaM2: copy.areaM2,
+    maxOccupants: copy.maxOccupants,
+    furnished: true,
+    petsAllowed: true,
+    photos,
+  });
+  expect(texts()).toEqual(
+    expect.arrayContaining([
+      'Tin của tôi',
+      'Bản nháp',
+      'Phòng bản sao',
+      'Đã đóng',
+      'Phòng nguồn',
+    ]),
+  );
 });
 
 test('creates a draft from Tin của tôi and publishes it with the owner token', async () => {
