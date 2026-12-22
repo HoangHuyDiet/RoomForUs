@@ -142,7 +142,14 @@ export default function MyViewingRequestsScreen({
         return;
       }
       setItems(previous =>
-        page === 0 ? view.items : [...previous, ...view.items],
+        page === 0
+          ? view.items
+          : [
+              ...previous,
+              ...view.items.filter(
+                next => !previous.some(existing => existing.id === next.id),
+              ),
+            ],
       );
       setNextPage(view.page + 1 < view.totalPages ? view.page + 1 : null);
     },
@@ -154,7 +161,13 @@ export default function MyViewingRequestsScreen({
       action: (tokenAtCall: string, seq: number) => Promise<void>,
       isRefresh = false,
     ) => {
-      if (pending.current) return;
+      if (
+        !mounted.current ||
+        pending.current ||
+        activeToken.current !== token
+      ) {
+        return;
+      }
       const tokenAtCall = token;
       const seq = ++requestSeq.current;
       pending.current = true;

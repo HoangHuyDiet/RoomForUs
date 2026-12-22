@@ -161,7 +161,14 @@ export default function ReceivedViewingRequestsScreen({
         return;
       }
       setItems(previous =>
-        page === 0 ? view.items : [...previous, ...view.items],
+        page === 0
+          ? view.items
+          : [
+              ...previous,
+              ...view.items.filter(
+                next => !previous.some(existing => existing.id === next.id),
+              ),
+            ],
       );
       setNextPage(view.page + 1 < view.totalPages ? view.page + 1 : null);
     },
@@ -178,7 +185,13 @@ export default function ReceivedViewingRequestsScreen({
       ) => Promise<void>,
       isRefresh = false,
     ) => {
-      if (pending.current) return;
+      if (
+        !mounted.current ||
+        pending.current ||
+        activeKey.current !== `${token}:${listing.id}`
+      ) {
+        return;
+      }
       const tokenAtCall = token;
       const listingIdAtCall = listing.id;
       const keyAtCall = `${tokenAtCall}:${listingIdAtCall}`;
@@ -276,6 +289,8 @@ export default function ReceivedViewingRequestsScreen({
     }
   }
 
+  const currentListingStatus = items[0]?.listingStatus ?? listing.status;
+
   return (
     <View style={styles.screen}>
       <ScrollView
@@ -316,7 +331,7 @@ export default function ReceivedViewingRequestsScreen({
         </Text>
         <View style={styles.summary}>
           <Text style={styles.summaryBadge}>
-            {listingStatusLabels[listing.status]}
+            {listingStatusLabels[currentListingStatus]}
           </Text>
           <Text style={styles.name}>{listing.title}</Text>
           <Text style={styles.muted}>

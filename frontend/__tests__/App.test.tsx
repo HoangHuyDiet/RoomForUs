@@ -695,3 +695,74 @@ test('owner manages received viewing requests on published and closed listings',
     alertSpy.mockRestore();
   }
 });
+
+test('updates received requests summary badge to Đã đóng after a 409 conflict reload', async () => {
+  const openListing = {
+    id: 'listing-closing',
+    title: 'Phòng vừa đóng',
+    wardCommune: 'Cầu Giấy',
+    provinceCity: 'Hà Nội',
+    monthlyRent: 2500000,
+    areaM2: 22,
+    maxOccupants: 2,
+    furnished: true,
+    petsAllowed: true,
+    photos: [],
+    status: 'PUBLISHED',
+  };
+  const pendingReq = {
+    id: 'req-closing',
+    listingId: openListing.id,
+    requesterId: 'user-b',
+    requesterName: 'Bình',
+    listingTitle: openListing.title,
+    listingStatus: 'PUBLISHED',
+    preferredAt: '2027-01-12T09:00:00Z',
+    occupantCount: 1,
+    hasPets: false,
+    note: '',
+    status: 'PENDING',
+    createdAt: '2026-12-21T10:00:00Z',
+    updatedAt: '2026-12-21T10:00:00Z',
+  };
+
+  fetchMock
+    .mockResolvedValueOnce(response({ accessToken: 'owner-token' }))
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(
+      response({ items: [openListing], page: 0, totalPages: 1 }),
+    )
+    .mockResolvedValueOnce(
+      response({ items: [pendingReq], page: 0, totalPages: 1 }),
+    )
+    .mockResolvedValueOnce(
+      response(
+        null,
+        'Tin phòng không còn công khai nên không thể chấp nhận yêu cầu này.',
+        409,
+      ),
+    )
+    .mockResolvedValueOnce(
+      response({
+        items: [{ ...pendingReq, listingStatus: 'CLOSED' }],
+        page: 0,
+        totalPages: 1,
+      }),
+    );
+
+  await ReactTestRenderer.act(() => {
+    field('Email').props.onChangeText('anna@example.test');
+    field('Mật khẩu').props.onChangeText('test-password');
+  });
+  await ReactTestRenderer.act(async () => button('Đăng nhập').props.onPress());
+  await ReactTestRenderer.act(async () => button('Tin của tôi').props.onPress());
+  await ReactTestRenderer.act(async () =>
+    button('Yêu cầu nhận được').props.onPress(),
+  );
+  expect(texts()).toContain('Đang công khai');
+
+  await ReactTestRenderer.act(async () => button('Chấp nhận').props.onPress());
+  expect(texts()).toContain('Đã đóng');
+  expect(texts()).not.toContain('Đang công khai');
+  expect(button('Chấp nhận')).toBeUndefined();
+});

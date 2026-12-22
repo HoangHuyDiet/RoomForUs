@@ -904,4 +904,73 @@ describe('public listing screens', () => {
     expect(visibleText(tree)).toContain('Yêu cầu của tôi');
     expect(visibleText(tree)).toContain(listing.title);
   });
+
+  it('deduplicates overlapping pages on Xem thêm and ignores cancel alert confirmation after unmount', async () => {
+    let confirmCancel: (() => void) | undefined;
+    const alertSpy = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) => {
+        const handler = buttons?.[1]?.onPress;
+        confirmCancel = handler ? () => handler() : undefined;
+      });
+    const req1 = {
+      id: 'req-dup-1',
+      listingId: 'listing-1',
+      listingTitle: 'Phòng trang một',
+      listingStatus: 'PUBLISHED' as const,
+      requesterId: 'user-1',
+      requesterName: 'An',
+      preferredAt: '2027-01-15T09:00:00Z',
+      occupantCount: 1,
+      hasPets: false,
+      note: '',
+      status: 'PENDING' as const,
+      createdAt: '2026-12-21T10:00:00Z',
+      updatedAt: '2026-12-21T10:00:00Z',
+    };
+    const req2 = {
+      ...req1,
+      id: 'req-dup-2',
+      listingId: 'listing-2',
+      listingTitle: 'Phòng trang hai',
+    };
+    storage.getToken.mockResolvedValue('token-seeker');
+    api.list.mockResolvedValue([]);
+    viewing.mine
+      .mockResolvedValueOnce({
+        items: [req1],
+        page: 0,
+        size: 20,
+        totalElements: 2,
+        totalPages: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [req1, req2],
+        page: 1,
+        size: 20,
+        totalElements: 2,
+        totalPages: 2,
+      });
+
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Yêu cầu');
+      await press('Xem thêm');
+
+      const titles = tree.root
+        .findAllByType(Text)
+        .map(node => String(node.props.children));
+      expect(titles.filter(text => text === req1.listingTitle)).toHaveLength(1);
+      expect(titles.filter(text => text === req2.listingTitle)).toHaveLength(1);
+
+      act(() => { pressableWithText('Hủy yêu cầu', tree)!.props.onPress(); });
+      expect(confirmCancel).toBeDefined();
+
+      await press('Tìm phòng');
+      await act(async () => { confirmCancel?.(); });
+      expect(viewing.updateStatus).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
 });
