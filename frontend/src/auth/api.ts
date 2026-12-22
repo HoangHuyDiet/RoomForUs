@@ -5,6 +5,7 @@ export type User = {
   id: string;
   fullName: string;
   email: string;
+  phone?: string | null;
 };
 
 export type Credentials = { email: string; password: string };
@@ -33,5 +34,14 @@ export const authApi = {
   me: (token: string) =>
     request<User>('/auth/me', {
       headers: { Authorization: 'Bearer ' + token },
+    }),
+  updatePhone: (token: string, phone: string) =>
+    request<User>('/auth/me/phone', {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ phone }),
     }),
 };

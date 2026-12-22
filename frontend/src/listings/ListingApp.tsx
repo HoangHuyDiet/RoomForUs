@@ -13,6 +13,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { ApiError } from '../api/client';
 import AuthScreen from '../auth/AuthScreen';
 import { authSessionStorage } from '../auth/sessionStorage';
+import OwnerListingsScreen from './OwnerListingsScreen';
 import { useSavedListings } from './useSavedListings';
 import { ActionButton, colors, RoomImage } from './ListingControls';
 import SavedComparison from './SavedComparison';
@@ -29,7 +30,7 @@ import {
   type ListingFilters,
 } from './types';
 
-type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'account' | 'viewingRequest';
+type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'comparison' | 'owner' | 'account' | 'viewingRequest';
 type DataSource = 'loading' | 'api' | 'sample';
 
 const SESSION_EXPIRED_NOTICE = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
@@ -272,6 +273,12 @@ function ListingAppContent() {
     setScreen('account');
   }
 
+  function openOwnerTab() {
+    pendingViewingAfterLogin.current = false;
+    setAccountNotice('');
+    setScreen('owner');
+  }
+
   function openSaved() {
     pendingViewingAfterLogin.current = false;
     setAccountNotice('');
@@ -357,7 +364,15 @@ function ListingAppContent() {
   const viewingSessionLost = screen === 'viewingRequest' && !token;
   const activeScreen: Screen = viewingSessionLost ? 'account' : screen;
   const activeAccountNotice = viewingSessionLost ? SESSION_EXPIRED_NOTICE : accountNotice;
-  const showBottomBar = activeScreen === 'list' || activeScreen === 'saved' || activeScreen === 'account';
+  const comparing = activeScreen === 'comparison' && Boolean(token);
+  const activeTab = activeScreen === 'comparison' ? 'saved' : activeScreen === 'list' ? 'search' : activeScreen;
+  const showBottomBar = !comparing &&
+    (activeTab === 'search' || activeTab === 'saved' || activeTab === 'owner' || activeTab === 'account');
+
+  function expireOwnerSession() {
+    authSessionStorage.clear().catch(() => undefined);
+    changeSession(null);
+  }
 
   return (
     <View style={styles.app}>
@@ -458,7 +473,6 @@ function ListingAppContent() {
             )}
             <View style={styles.listEndSpace} />
           </ScrollView>
-          {showBottomBar && <BottomBar active="search" onSearch={openSearchTab} onSaved={openSaved} onAccount={openAccountTab} bottomInset={insets.bottom} />}
         </>
       ) : null}
 
@@ -528,7 +542,7 @@ function ListingAppContent() {
         />
       ) : null}
 
-      {activeScreen === 'saved' ? (
+      {activeScreen === 'saved' || activeScreen === 'comparison' ? (
         <SavedScreen
           listings={savedListings}
           loading={savedLoading}
@@ -539,15 +553,27 @@ function ListingAppContent() {
           onSignIn={openAccountTab}
           onOpen={listing => openDetail(listing, 'saved')}
           onUnavailable={removeUnavailable}
+          comparing={comparing}
+          onCompare={() => setScreen('comparison')}
+          onExitComparison={() => setScreen('saved')}
           onToggleSave={listing => toggleSaved(listing)}
           onRetry={refreshSaved}
-          onSearch={openSearchTab}
           topInset={insets.top}
           bottomInset={insets.bottom}
         />
       ) : null}
 
-      {activeScreen === 'account' ? (
+      {activeScreen === 'owner' && token ? (
+        <View style={[styles.flex, { paddingTop: insets.top }]}>
+          <OwnerListingsScreen
+            token={token}
+            onBack={openSearchTab}
+            onExpired={expireOwnerSession}
+          />
+        </View>
+      ) : null}
+
+      {activeScreen === 'account' || (activeScreen === 'owner' && !token) ? (
         <>
           <View style={[styles.accountHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
             <Text style={styles.brand}>RoomForUs</Text>
@@ -557,10 +583,20 @@ function ListingAppContent() {
               sessionToken={token}
               onSessionTokenChange={handleSessionTokenChange}
               externalNotice={activeAccountNotice}
+              showOwnerEntry={false}
             />
           </View>
-          {showBottomBar && <BottomBar active="account" onSearch={openSearchTab} onSaved={openSaved} onAccount={openAccountTab} bottomInset={insets.bottom} />}
         </>
+      ) : null}
+      {showBottomBar ? (
+        <BottomBar
+          active={activeTab}
+          onSearch={openSearchTab}
+          onSaved={openSaved}
+          onOwner={openOwnerTab}
+          onAccount={openAccountTab}
+          bottomInset={insets.bottom}
+        />
       ) : null}
     </View>
   );
@@ -595,9 +631,11 @@ function SavedScreen({
   onSignIn,
   onOpen,
   onUnavailable,
+  comparing,
+  onCompare,
+  onExitComparison,
   onToggleSave,
   onRetry,
-  onSearch,
   topInset,
   bottomInset,
 }: {
@@ -610,20 +648,21 @@ function SavedScreen({
   onSignIn: () => void;
   onOpen: (listing: ListingSummary) => void;
   onUnavailable: (id: string) => void;
+  comparing: boolean;
+  onCompare: () => void;
+  onExitComparison: () => void;
   onToggleSave: (listing: ListingSummary) => void;
   onRetry: () => void;
-  onSearch: () => void;
   topInset: number;
   bottomInset: number;
 }) {
-  const [comparing, setComparing] = useState(false);
   const [imageIndex, setImageIndex] = useState(0);
 
   if (comparing && token) {
     return (
       <SavedComparison
         listings={listings}
-        onExit={() => setComparing(false)}
+        onExit={onExitComparison}
         onUnavailable={onUnavailable}
         renderDetail={(listing, back) => (
           <DetailScreen
@@ -658,7 +697,7 @@ function SavedScreen({
             <ActionButton
               label="Chọn phòng để so sánh"
               disabled={savingIds.size > 0}
-              onPress={() => setComparing(true)}
+              onPress={onCompare}
             />
           </View>
         )}
@@ -696,7 +735,6 @@ function SavedScreen({
           </View>
         )}
       </ScrollView>
-      <BottomBar active="saved" onSearch={onSearch} onSaved={onRetry} onAccount={onSignIn} bottomInset={bottomInset} />
     </View>
   );
 }
@@ -936,12 +974,14 @@ function BottomBar({
   active,
   onSearch,
   onSaved,
+  onOwner,
   onAccount,
   bottomInset,
 }: {
-  active: 'search' | 'saved' | 'account';
+  active: 'search' | 'saved' | 'owner' | 'account';
   onSearch: () => void;
   onSaved: () => void;
+  onOwner: () => void;
   onAccount: () => void;
   bottomInset: number;
 }) {
@@ -954,6 +994,10 @@ function BottomBar({
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'saved' && styles.tabActive]}>{active === 'saved' ? '♥' : '♡'}</Text>
         <Text style={[styles.tabLabel, active === 'saved' && styles.tabActive]}>Đã lưu</Text>
+      </Pressable>
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'owner' }} onPress={onOwner} style={styles.tabButton}>
+        <Text style={[styles.tabGlyph, active === 'owner' && styles.tabActive]}>▤</Text>
+        <Text style={[styles.tabLabel, active === 'owner' && styles.tabActive]}>Tin của tôi</Text>
       </Pressable>
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'account' }} onPress={onAccount} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'account' && styles.tabActive]}>◯</Text>
