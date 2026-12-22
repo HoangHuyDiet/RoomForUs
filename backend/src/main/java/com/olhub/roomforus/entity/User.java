@@ -20,4 +20,7 @@ public class User extends AuditEntity {
 
     @Column(nullable = false, length = 255)
     private String passwordHash;
+
+    @Column(length = 16)
+    private String phone;
 }

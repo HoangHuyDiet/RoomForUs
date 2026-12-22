@@ -1,15 +1,18 @@
 import React from 'react';
 import { Image, Text, TextInput } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { ApiError } from '../src/api/client';
 import AuthScreen from '../src/auth/AuthScreen';
 import ListingApp from '../src/listings/ListingApp';
+import { listingApi } from '../src/listings/api';
 import { publicListingApi } from '../src/listings/publicApi';
 import { savedListingApi } from '../src/listings/savedApi';
 import { authSessionStorage } from '../src/auth/sessionStorage';
 import type { Listing } from '../src/listings/types';
 
 jest.mock('../src/auth/AuthScreen', () => ({ __esModule: true, default: () => null }));
+jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn() }));
 jest.mock('../src/listings/publicApi', () => ({
   publicListingApi: { list: jest.fn(), detail: jest.fn() },
 }));
@@ -74,7 +77,14 @@ describe('public listing screens', () => {
   const storage = jest.mocked(authSessionStorage);
 
   beforeEach(() => {
-    jest.resetAllMocks();
+    // Reset API implementations without resetting React Native's native component mocks.
+    jest.clearAllMocks();
+    api.list.mockReset();
+    api.detail.mockReset();
+    saved.list.mockReset();
+    saved.save.mockReset();
+    saved.remove.mockReset();
+    jest.mocked(launchImageLibrary).mockReset();
     storage.clear.mockResolvedValue(undefined);
     saved.list.mockResolvedValue([]);
     storage.getToken.mockResolvedValue(null);
@@ -98,6 +108,23 @@ describe('public listing screens', () => {
       tree.root.findByProps({ accessibilityLabel: label }).props.onPress({ stopPropagation: jest.fn() });
     });
   }
+
+  it('opens the owner tab directly after signing in from that tab', async () => {
+    api.list.mockResolvedValue([]);
+    const mine = jest.spyOn(listingApi, 'mine').mockResolvedValue({ items: [], page: 0, totalPages: 0 });
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Tin của tôi');
+      expect(tree.root.findByType(AuthScreen).props.showOwnerEntry).toBe(false);
+      await act(async () => {
+        tree.root.findByType(AuthScreen).props.onSessionTokenChange('owner');
+      });
+      expect(mine).toHaveBeenCalledWith('owner', 0);
+      expect(visibleText(tree)).toContain('Bạn chưa có tin phòng nào.');
+    } finally {
+      mine.mockRestore();
+    }
+  });
 
   describe('RF-11 saved room comparison', () => {
     const a = room('a', 'Phòng số một');
@@ -353,28 +380,61 @@ describe('public listing screens', () => {
     expect(tree.root.findByProps({ accessibilityLabel: 'Bỏ lưu phòng' }).props.disabled).toBe(false);
   });
 
-  it('refreshes the cover after editing in the account tab and keeps the active filter', async () => {
-    const before = { ...room('studio', 'Studio gần đại học'), monthlyRent: 2_900_000 };
+  it('refreshes the filtered results after replacing a published cover from the owner tab', async () => {
+    const before = { ...room('studio', 'Studio gần đại học'), monthlyRent: 2_900_000, photoUrls: ['old-cover.png'] };
     const after = { ...before, photoUrls: ['new-cover.png'] };
+    const owned = { ...before, status: 'PUBLISHED' as const, photos: [{ imageUrl: 'old-cover.png', sortOrder: 0 }] };
+    const photos = [{ imageUrl: 'new-cover.png', sortOrder: 0 }];
+    storage.getToken.mockResolvedValue('owner');
     api.list.mockResolvedValue([before]);
+    jest.spyOn(listingApi, 'mine').mockResolvedValue({ items: [owned], page: 0, totalPages: 1 });
+    jest.spyOn(listingApi, 'uploadImage').mockResolvedValue({ imageUrl: 'new-cover.png' });
+    const update = jest.spyOn(listingApi, 'update').mockResolvedValue({ ...owned, photos });
+    jest.mocked(launchImageLibrary).mockResolvedValueOnce({
+      assets: [{ uri: 'file:///studio.png', type: 'image/png', fileName: 'studio.png' }],
+    });
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Tối đa 3 triệu');
+      expect(tree.root.findByType(Image).props.source.uri).toBe('old-cover.png');
+      await press('Tin của tôi');
+      await press('Sửa tin');
+      await press('Bỏ ảnh 1');
+      await press('Chọn ảnh từ bộ sưu tập');
+      await press('Lưu thay đổi');
+      expect(update).toHaveBeenCalledWith('owner', before.id, expect.objectContaining({ photos }));
+      api.list.mockResolvedValue([after]);
+      await press('Tìm phòng');
+      expect(tree.root.findByType(Image).props.source.uri).toBe('new-cover.png');
+      expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ maxPrice: '3000000' }));
+      expect(visibleText(tree)).not.toContain('Chưa có ảnh phòng');
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('refreshes the active search when the detail price exceeds the selected maximum', async () => {
+    const listing = { ...room('changed', 'Phòng tăng giá'), monthlyRent: 2_800_000 };
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue({ ...listing, monthlyRent: 3_500_000 });
     await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
     await press('Tối đa 3 triệu');
-    expect(visibleText(tree)).toContain('Chưa có ảnh phòng');
-    await press('Tài khoản');
-    api.list.mockResolvedValue([after]);
-    act(() => { tree.root.findByType(AuthScreen).props.onPublicListingsChanged(); });
-    await press('Tìm phòng');
-    expect(tree.root.findByType(Image).props.source.uri).toBe('new-cover.png');
-    expect(api.list.mock.calls.at(-1)?.[0].maxPrice).toBe('3000000');
-    expect(visibleText(tree)).not.toContain('Chưa có ảnh phòng');
+    expect(visibleText(tree)).toContain('2,8 triệu');
+    const refresh = deferred<Listing[]>();
+    api.list.mockClear().mockReturnValueOnce(refresh.promise);
+    await press(listing.title);
+    expect(visibleText(tree)).toContain('3,5 triệu');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).not.toContain(listing.title);
+    expect(api.list).toHaveBeenCalledWith(expect.objectContaining({ maxPrice: '3000000' }));
+    await act(async () => { refresh.resolve([]); });
+    expect(visibleText(tree)).toContain('Chưa có phòng phù hợp');
   });
 
   it('keeps the last public results if refreshing the search tab fails', async () => {
     const studio = { ...room('studio', 'Studio thực tế'), photoUrls: ['cover.jpg'] };
     api.list.mockResolvedValueOnce([studio]).mockRejectedValueOnce(new Error('Offline'));
     await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
-    await press('Tài khoản');
-    act(() => { tree.root.findByType(AuthScreen).props.onPublicListingsChanged(); });
     await press('Tìm phòng');
     expect(visibleText(tree)).toContain(studio.title);
     expect(visibleText(tree)).toContain('Chưa cập nhật được danh sách');

@@ -155,9 +155,11 @@ export default function OwnerListingsScreen({
 }: Props) {
   const [items, setItems] = useState<Listing[]>([]);
   const [nextPage, setNextPage] = useState<number | null>(null);
-  const [editor, setEditor] = useState<{ id?: string; form: Form } | null>(
-    null,
-  );
+  const [editor, setEditor] = useState<{
+    id?: string;
+    copying?: boolean;
+    form: Form;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [uploadError, setUploadError] = useState('');
@@ -245,7 +247,7 @@ export default function OwnerListingsScreen({
     return () => subscription.remove();
   });
 
-  function open(listing?: Listing) {
+  function open(listing?: Listing, copying = false) {
     setError('');
     setUploadError('');
     if (!listing) {
@@ -253,13 +255,16 @@ export default function OwnerListingsScreen({
       return;
     }
     setEditor({
-      id: listing.id,
+      id: copying ? undefined : listing.id,
+      copying,
       form: {
         ...listing,
         monthlyRent: String(listing.monthlyRent),
         areaM2: String(listing.areaM2),
         maxOccupants: String(listing.maxOccupants),
-        photos: listing.photos.map(photo => photo.imageUrl),
+        photos: [...listing.photos]
+          .sort((first, second) => first.sortOrder - second.sortOrder)
+          .map(photo => photo.imageUrl),
       },
     });
   }
@@ -278,10 +283,16 @@ export default function OwnerListingsScreen({
     if (!editor) return;
     run(async () => {
       const input = listingInput(editor.form);
-      const saved = editor.id
-        ? await listingApi.update(token, editor.id, input)
-        : await listingApi.create(token, input);
-      if (saved.status === 'PUBLISHED') onPublicListingsChanged?.();
+      if (editor.id) {
+        const updated = await listingApi.update(token, editor.id, input);
+        if (updated.status === 'PUBLISHED') onPublicListingsChanged?.();
+      } else {
+        const created = await listingApi.create(token, input);
+        setItems(current => [
+          created,
+          ...current.filter(item => item.id !== created.id),
+        ]);
+      }
       setEditor(null);
       await load(0);
     });
@@ -393,6 +404,8 @@ export default function OwnerListingsScreen({
           {editor
             ? editor.id
               ? 'Chỉnh sửa tin'
+              : editor.copying
+              ? 'Sao chép tin'
               : 'Đăng tin mới'
             : 'Tin của tôi'}
         </Text>
@@ -507,30 +520,38 @@ export default function OwnerListingsScreen({
                 <Text style={styles.muted}>
                   {listing.wardCommune}, {listing.provinceCity}
                 </Text>
-                {listing.status !== 'CLOSED' ? (
-                  <View style={styles.actions}>
-                    <Action
-                      label="Sửa tin"
-                      plain
-                      disabled={busy}
-                      onPress={() => open(listing)}
-                    />
-                    <Action
-                      label={
-                        listing.status === 'DRAFT'
-                          ? 'Đăng công khai'
-                          : 'Đóng tin'
-                      }
-                      disabled={busy}
-                      onPress={() =>
-                        changeStatus(
-                          listing,
-                          listing.status === 'DRAFT' ? 'PUBLISHED' : 'CLOSED',
-                        )
-                      }
-                    />
-                  </View>
-                ) : null}
+                <View style={styles.actions}>
+                  <Action
+                    label="Sao chép tin"
+                    plain
+                    disabled={busy}
+                    onPress={() => open(listing, true)}
+                  />
+                  {listing.status !== 'CLOSED' ? (
+                    <>
+                      <Action
+                        label="Sửa tin"
+                        plain
+                        disabled={busy}
+                        onPress={() => open(listing)}
+                      />
+                      <Action
+                        label={
+                          listing.status === 'DRAFT'
+                            ? 'Đăng công khai'
+                            : 'Đóng tin'
+                        }
+                        disabled={busy}
+                        onPress={() =>
+                          changeStatus(
+                            listing,
+                            listing.status === 'DRAFT' ? 'PUBLISHED' : 'CLOSED',
+                          )
+                        }
+                      />
+                    </>
+                  ) : null}
+                </View>
               </View>
             ))}
             {nextPage !== null ? (

@@ -2,6 +2,7 @@ package com.olhub.roomforus.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -59,6 +60,31 @@ class AuthFlowTest {
                         .content(json.writeValueAsString(Map.of("email", second, "password", "wrong-password"))))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void updatesOnlyTheSignedInUsersPhone() throws Exception {
+        String first = UUID.randomUUID() + "@example.test";
+        String second = UUID.randomUUID() + "@example.test";
+        register("Người tìm phòng", first);
+        register("Chủ tin", second);
+        String firstToken = "Bearer " + login(first);
+        String secondToken = "Bearer " + login(second);
+        String endpoint = AUTH + "/me/phone";
+        http.perform(patch(endpoint).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"+84912345678\"}"))
+                .andExpect(status().isUnauthorized());
+        http.perform(patch(endpoint).header(HttpHeaders.AUTHORIZATION, firstToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"phone\":\"abc\"}"))
+                .andExpect(status().isBadRequest());
+        http.perform(patch(endpoint).header(HttpHeaders.AUTHORIZATION, firstToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"phone\":\"+84912345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.phone").value("+84912345678"));
+        http.perform(get(AUTH + "/me").header(HttpHeaders.AUTHORIZATION, firstToken))
+                .andExpect(jsonPath("$.data.phone").value("+84912345678"));
+        http.perform(get(AUTH + "/me").header(HttpHeaders.AUTHORIZATION, secondToken))
+                .andExpect(jsonPath("$.data.phone").doesNotExist());
     }
 
     private void register(String name, String email) throws Exception {
