@@ -32,6 +32,7 @@ type Props = {
   listing: ViewingListingSummary;
   onBack: () => void;
   onExpired: () => void;
+  onOpenSentRequests?: () => void;
   topInset?: number;
   bottomInset?: number;
 };
@@ -99,6 +100,7 @@ export default function ViewingRequestScreen({
   listing,
   onBack,
   onExpired,
+  onOpenSentRequests,
   topInset = 0,
   bottomInset = 0,
 }: Props) {
@@ -262,13 +264,30 @@ export default function ViewingRequestScreen({
                 {`Ghi chú: ${submittedRequest.note}`}
               </Text>
             ) : null}
+            {onOpenSentRequests ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Yêu cầu đã gửi"
+                onPress={onOpenSentRequests}
+                style={[styles.action, styles.confirmAction]}
+              >
+                <Text style={styles.actionText}>Yêu cầu đã gửi</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Quay lại chi tiết phòng"
               onPress={onBack}
-              style={[styles.action, styles.confirmAction]}
+              style={[
+                styles.action,
+                onOpenSentRequests ? styles.secondaryAction : styles.confirmAction,
+              ]}
             >
-              <Text style={styles.actionText}>Quay lại chi tiết phòng</Text>
+              <Text
+                style={onOpenSentRequests ? styles.link : styles.actionText}
+              >
+                Quay lại chi tiết phòng
+              </Text>
             </Pressable>
           </View>
         ) : (
@@ -424,6 +443,12 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   confirmAction: { marginTop: 20 },
+  secondaryAction: {
+    marginTop: 10,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
   disabled: { opacity: 0.7 },
   actionText: { color: colors.white, fontSize: 16, fontWeight: '700' },
   error: { color: colors.error, marginTop: 12, fontSize: 14 },

@@ -15,6 +15,7 @@ import { authApi, AuthApiError } from './api';
 import { authSessionStorage } from './sessionStorage';
 import type { User } from './api';
 import OwnerListingsScreen from '../listings/OwnerListingsScreen';
+import SentViewingRequestsScreen from '../listings/SentViewingRequestsScreen';
 
 type Session = { token: string; user: User };
 
@@ -75,11 +76,15 @@ export default function AuthScreen({
   onSessionTokenChange,
   externalNotice,
   showOwnerEntry = true,
+  initialShowSentRequests = false,
+  onConsumedSentRequests,
 }: {
   sessionToken?: string | null;
   onSessionTokenChange?: (token: string | null) => void;
   externalNotice?: string;
   showOwnerEntry?: boolean;
+  initialShowSentRequests?: boolean;
+  onConsumedSentRequests?: () => void;
 }) {
   const [registering, setRegistering] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -92,6 +97,9 @@ export default function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
+  const [showSentRequests, setShowSentRequests] = useState(
+    initialShowSentRequests,
+  );
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const inFlight = useRef(false);
 
@@ -110,11 +118,20 @@ export default function AuthScreen({
     return () => { activeSession.current = null; };
   }, [session]);
 
+  useEffect(() => {
+    if (initialShowSentRequests) {
+      setShowListings(false);
+      setShowSentRequests(true);
+      onConsumedSentRequests?.();
+    }
+  }, [initialShowSentRequests, onConsumedSentRequests]);
+
   const clearSession = useCallback(() => {
     if (!mounted.current) return;
     authSessionStorage.clear().catch(() => undefined);
     setSession(null);
     setShowListings(false);
+    setShowSentRequests(false);
     setPhoneDraft(null);
     setRestoreState('ready');
     onSessionTokenChange?.(null);
@@ -127,6 +144,7 @@ export default function AuthScreen({
         setBusy(false);
         setSession(null);
         setShowListings(false);
+        setShowSentRequests(false);
       }
       return;
     }
@@ -327,6 +345,16 @@ export default function AuthScreen({
     );
   }
 
+  if (session && showSentRequests) {
+    return (
+      <SentViewingRequestsScreen
+        token={session.token}
+        onBack={() => setShowSentRequests(false)}
+        onExpired={expireSession}
+      />
+    );
+  }
+
   if (session && showListings) {
     return (
       <OwnerListingsScreen
@@ -376,6 +404,7 @@ export default function AuthScreen({
               <PrimaryAction label="Lưu số điện thoại" busy={busy} onPress={savePhone} />
             ) : null}
             <PrimaryAction label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
+            <PrimaryAction label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
             {showOwnerEntry ? (
               <PrimaryAction label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
             ) : null}

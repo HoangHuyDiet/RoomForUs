@@ -12,5 +12,8 @@ public record ViewingRequestResponse(
     boolean hasPets,
     String note,
     String status,
-    Instant createdAt
+    Instant createdAt,
+    Instant updatedAt,
+    String listingTitle,
+    String listingStatus
 ) {}
