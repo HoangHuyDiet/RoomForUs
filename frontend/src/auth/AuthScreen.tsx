@@ -73,9 +73,11 @@ function PrimaryAction({
 export default function AuthScreen({
   sessionToken,
   onSessionTokenChange,
+  showOwnerEntry = true,
 }: {
   sessionToken?: string | null;
   onSessionTokenChange?: (token: string | null) => void;
+  showOwnerEntry?: boolean;
 }) {
   const [registering, setRegistering] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -88,6 +90,7 @@ export default function AuthScreen({
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
+  const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const inFlight = useRef(false);
 
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -110,6 +113,7 @@ export default function AuthScreen({
     authSessionStorage.clear().catch(() => undefined);
     setSession(null);
     setShowListings(false);
+    setPhoneDraft(null);
     setRestoreState('ready');
     onSessionTokenChange?.(null);
   }, [onSessionTokenChange]);
@@ -211,17 +215,22 @@ export default function AuthScreen({
     }
   }
 
-  async function refreshProfile() {
+  async function refreshProfile(phone?: string) {
     if (!session || inFlight.current) {
       return;
     }
     inFlight.current = true;
     setBusy(true);
     setError('');
+    setNotice('');
     try {
-      const user = await authApi.me(session.token);
+      const user = phone === undefined
+        ? await authApi.me(session.token)
+        : await authApi.updatePhone(session.token, phone);
       if (activeSession.current !== session) return;
       setSession({ ...session, user });
+      setPhoneDraft(null);
+      if (phone !== undefined) setNotice('Đã lưu số điện thoại.');
     } catch (failure) {
       if (activeSession.current !== session) return;
       if (failure instanceof AuthApiError && failure.status === 401) {
@@ -236,6 +245,16 @@ export default function AuthScreen({
         setBusy(false);
       }
     }
+  }
+
+  function savePhone() {
+    const phone = (phoneDraft ?? '').trim();
+    if (!/^\+?[0-9]{9,15}$/.test(phone)) {
+      setNotice('');
+      setError('Nhập số điện thoại từ 9 đến 15 chữ số, có thể bắt đầu bằng dấu +.');
+      return;
+    }
+    refreshProfile(phone);
   }
 
   function signOut() {
@@ -297,21 +316,29 @@ export default function AuthScreen({
               <Text style={styles.name}>{session.user.fullName}</Text>
               <Text style={styles.description}>{session.user.email}</Text>
             </View>
+            <Field
+              label="Số điện thoại"
+              placeholder="Nhập số điện thoại"
+              keyboardType="phone-pad"
+              autoComplete="tel"
+              maxLength={16}
+              value={phoneDraft ?? session.user.phone ?? ''}
+              onChangeText={setPhoneDraft}
+              editable={!busy}
+            />
             {error ? (
               <Text accessibilityRole="alert" style={styles.error}>
                 {error}
               </Text>
             ) : null}
-            <PrimaryAction
-              label="Làm mới hồ sơ"
-              busy={busy}
-              onPress={refreshProfile}
-            />
-            <PrimaryAction
-              label="Tin của tôi"
-              busy={busy}
-              onPress={() => setShowListings(true)}
-            />
+            {notice ? <Text accessibilityRole="alert" style={styles.description}>{notice}</Text> : null}
+            {phoneDraft !== null ? (
+              <PrimaryAction label="Lưu số điện thoại" busy={busy} onPress={savePhone} />
+            ) : null}
+            <PrimaryAction label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
+            {showOwnerEntry ? (
+              <PrimaryAction label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Đăng xuất"

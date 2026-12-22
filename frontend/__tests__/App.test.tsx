@@ -7,7 +7,7 @@ import { authSessionStorage } from '../src/auth/sessionStorage';
 
 jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(),
-}), { virtual: true });
+}));
 
 const fetchMock = jest.fn();
 const originalFetch = globalThis.fetch;
@@ -64,6 +64,26 @@ async function openStoredAccount() {
     view.update(<AuthScreen key="restore" />);
   });
 }
+
+test('validates and saves the account phone number', async () => {
+  fetchMock.mockResolvedValueOnce(response(user));
+  await openStoredAccount();
+  ReactTestRenderer.act(() => field('Số điện thoại').props.onChangeText('123'));
+  ReactTestRenderer.act(() => button('Lưu số điện thoại').props.onPress());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  ReactTestRenderer.act(() => field('Số điện thoại').props.onChangeText('+84912345678'));
+  fetchMock.mockResolvedValueOnce(response({ ...user, phone: '+84912345678' }));
+  await ReactTestRenderer.act(async () => button('Lưu số điện thoại').props.onPress());
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    expect.stringMatching(/\/auth\/me\/phone$/),
+    expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ phone: '+84912345678' }),
+    }),
+  );
+  expect(field('Số điện thoại').props.value).toBe('+84912345678');
+  expect(texts()).toContain('Đã lưu số điện thoại.');
+});
 
 test.each(['network', 'server'])('keeps the token and retries after a %s error', async kind => {
   if (kind === 'network') fetchMock.mockRejectedValueOnce(new Error('offline'));

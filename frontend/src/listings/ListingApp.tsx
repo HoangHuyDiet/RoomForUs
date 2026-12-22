@@ -13,6 +13,8 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../api/client';
 import AuthScreen from '../auth/AuthScreen';
+import { authSessionStorage } from '../auth/sessionStorage';
+import OwnerListingsScreen from './OwnerListingsScreen';
 import { useSavedListings } from './useSavedListings';
 import { publicListingApi } from './publicApi';
 import { SAMPLE_LISTINGS } from './sampleListings';
@@ -40,7 +42,7 @@ const colors = {
 };
 
 
-type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'account';
+type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'owner' | 'account';
 type DataSource = 'loading' | 'api' | 'sample';
 
 function money(value: number) {
@@ -341,7 +343,12 @@ function ListingAppContent() {
   }
 
   const filteredSamples = dataSource === 'sample';
-  const showBottomBar = screen === 'list' || screen === 'saved' || screen === 'account';
+  const showBottomBar = screen === 'list' || screen === 'saved' || screen === 'owner' || screen === 'account';
+
+  function expireOwnerSession() {
+    changeSession(null);
+    authSessionStorage.clear().catch(() => undefined);
+  }
 
   return (
     <View style={styles.app}>
@@ -437,7 +444,6 @@ function ListingAppContent() {
             )}
             <View style={styles.listEndSpace} />
           </ScrollView>
-          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onSaved={openSaved} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
       ) : null}
 
@@ -506,22 +512,39 @@ function ListingAppContent() {
           onOpen={listing => openDetail(listing, 'saved')}
           onToggleSave={listing => toggleSaved(listing)}
           onRetry={refreshSaved}
-          onSearch={() => setScreen('list')}
           topInset={insets.top}
-          bottomInset={insets.bottom}
         />
       ) : null}
 
-      {screen === 'account' ? (
+      {screen === 'owner' && token ? (
+        <View style={[styles.flex, { paddingTop: insets.top }]}>
+          <OwnerListingsScreen
+            token={token}
+            onBack={() => setScreen('list')}
+            onExpired={expireOwnerSession}
+          />
+        </View>
+      ) : null}
+
+      {screen === 'account' || (screen === 'owner' && !token) ? (
         <>
           <View style={[styles.accountHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
             <Text style={styles.brand}>RoomForUs</Text>
           </View>
           <View style={styles.flex}>
-            <AuthScreen sessionToken={token} onSessionTokenChange={changeSession} />
+            <AuthScreen sessionToken={token} onSessionTokenChange={changeSession} showOwnerEntry={false} />
           </View>
-          {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onSaved={openSaved} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
+      ) : null}
+      {showBottomBar ? (
+        <BottomBar
+          active={screen === 'list' ? 'search' : screen}
+          onSearch={() => setScreen('list')}
+          onSaved={openSaved}
+          onOwner={() => setScreen('owner')}
+          onAccount={() => setScreen('account')}
+          bottomInset={insets.bottom}
+        />
       ) : null}
     </View>
   );
@@ -557,9 +580,7 @@ function SavedScreen({
   onOpen,
   onToggleSave,
   onRetry,
-  onSearch,
   topInset,
-  bottomInset,
 }: {
   listings: ListingSummary[];
   loading: boolean;
@@ -571,9 +592,7 @@ function SavedScreen({
   onOpen: (listing: ListingSummary) => void;
   onToggleSave: (listing: ListingSummary) => void;
   onRetry: () => void;
-  onSearch: () => void;
   topInset: number;
-  bottomInset: number;
 }) {
   return (
     <View style={styles.flex}>
@@ -615,7 +634,6 @@ function SavedScreen({
           </View>
         )}
       </ScrollView>
-      <BottomBar active="saved" onSearch={onSearch} onSaved={onRetry} onAccount={onSignIn} bottomInset={bottomInset} />
     </View>
   );
 }
@@ -844,12 +862,14 @@ function BottomBar({
   active,
   onSearch,
   onSaved,
+  onOwner,
   onAccount,
   bottomInset,
 }: {
-  active: 'search' | 'saved' | 'account';
+  active: 'search' | 'saved' | 'owner' | 'account';
   onSearch: () => void;
   onSaved: () => void;
+  onOwner: () => void;
   onAccount: () => void;
   bottomInset: number;
 }) {
@@ -862,6 +882,10 @@ function BottomBar({
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'saved' }} onPress={onSaved} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'saved' && styles.tabActive]}>{active === 'saved' ? '♥' : '♡'}</Text>
         <Text style={[styles.tabLabel, active === 'saved' && styles.tabActive]}>Đã lưu</Text>
+      </Pressable>
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'owner' }} onPress={onOwner} style={styles.tabButton}>
+        <Text style={[styles.tabGlyph, active === 'owner' && styles.tabActive]}>▤</Text>
+        <Text style={[styles.tabLabel, active === 'owner' && styles.tabActive]}>Tin của tôi</Text>
       </Pressable>
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: active === 'account' }} onPress={onAccount} style={styles.tabButton}>
         <Text style={[styles.tabGlyph, active === 'account' && styles.tabActive]}>◯</Text>
