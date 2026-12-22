@@ -18,6 +18,13 @@ public final class MessageKeyConstant {
     public static final String SAVED_LISTING_SAVED = "saved-listing.saved";
     public static final String SAVED_LISTING_REMOVED = "saved-listing.removed";
     public static final String SAVED_LISTINGS_LOADED = "saved-listing.loaded";
+    public static final String VIEWING_SUCCESS = "viewing.success";
+    public static final String VIEWING_INVALID_TIME = "viewing.invalid-time";
+    public static final String VIEWING_EXCEEDS_OCCUPANTS = "viewing.exceeds-occupants";
+    public static final String VIEWING_PETS_NOT_ALLOWED = "viewing.pets-not-allowed";
+    public static final String VIEWING_SELF_REQUEST = "viewing.self-request";
+    public static final String VIEWING_NOT_PUBLISHED = "viewing.not-published";
+    public static final String VIEWING_DUPLICATE_REQUEST = "viewing.duplicate-request";
 
     private MessageKeyConstant() {
     }

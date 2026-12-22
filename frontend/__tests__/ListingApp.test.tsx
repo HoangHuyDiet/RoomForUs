@@ -8,6 +8,7 @@ import ListingApp from '../src/listings/ListingApp';
 import { listingApi } from '../src/listings/api';
 import { publicListingApi } from '../src/listings/publicApi';
 import { savedListingApi } from '../src/listings/savedApi';
+import { viewingApi } from '../src/listings/viewingApi';
 import { authSessionStorage } from '../src/auth/sessionStorage';
 import type { Listing } from '../src/listings/types';
 
@@ -19,6 +20,9 @@ jest.mock('../src/listings/publicApi', () => ({
 jest.mock('../src/listings/savedApi', () => ({
   isUnauthorized: (error: { status?: number }) => error.status === 401,
   savedListingApi: { list: jest.fn(), save: jest.fn(), remove: jest.fn() },
+}));
+jest.mock('../src/listings/viewingApi', () => ({
+  viewingApi: { create: jest.fn() },
 }));
 jest.mock('../src/auth/sessionStorage', () => ({
   authSessionStorage: {
@@ -74,17 +78,20 @@ describe('public listing screens', () => {
   let tree: ReactTestRenderer.ReactTestRenderer;
   const api = jest.mocked(publicListingApi);
   const saved = jest.mocked(savedListingApi);
+  const viewing = jest.mocked(viewingApi);
   const storage = jest.mocked(authSessionStorage);
 
   beforeEach(() => {
-    // Reset API implementations without resetting React Native's native component mocks.
-    jest.clearAllMocks();
     api.list.mockReset();
     api.detail.mockReset();
     saved.list.mockReset();
     saved.save.mockReset();
     saved.remove.mockReset();
     jest.mocked(launchImageLibrary).mockReset();
+    viewing.create.mockReset();
+    storage.getToken.mockReset();
+    storage.saveToken.mockReset();
+    storage.clear.mockReset();
     storage.clear.mockResolvedValue(undefined);
     saved.list.mockResolvedValue([]);
     storage.getToken.mockResolvedValue(null);
@@ -683,5 +690,167 @@ describe('public listing screens', () => {
 
     expect(visibleText(tree)).toContain('Kết quả mới');
     expect(visibleText(tree)).not.toContain('Kết quả cũ');
+  });
+
+  it('redirects to account when requesting viewing while logged out and opens the form after sign-in', async () => {
+    const listing = room('room-auth', 'Phòng cần đăng nhập');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.externalNotice).toBe('Đăng nhập để gửi yêu cầu xem phòng.');
+
+    await act(async () => {
+      auth.props.onSessionTokenChange('signed-in-token');
+    });
+    expect(visibleText(tree)).toContain('Yêu cầu xem phòng');
+    expect(visibleText(tree)).toContain(listing.title);
+    expect(pressableWithText('Gửi yêu cầu xem', tree)).toBeDefined();
+  });
+
+  it('clears the pending viewing request when returning to search before signing in to save', async () => {
+    const listing = room('room-auth', 'Phòng cần đăng nhập');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+    await press('Tìm phòng');
+    tapHeart('Lưu phòng');
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.externalNotice).toBe('');
+    await act(async () => { auth.props.onSessionTokenChange('signed-in-token'); });
+    expect(tree.root.findByType(AuthScreen)).toBeDefined();
+    expect(pressableWithText('Gửi yêu cầu xem', tree)).toBeUndefined();
+  });
+
+  it('opens viewing request from room detail, submits with the viewed listing, and locks re-submit on confirmation', async () => {
+    const listing = room('room-view', 'Studio ban công rộng');
+    storage.getToken.mockResolvedValue('session-token');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+    viewing.create.mockResolvedValueOnce({
+      id: 'req-1',
+      listingId: listing.id,
+      requesterId: 'user-1',
+      preferredAt: '2027-01-10T09:00:00Z',
+      occupantCount: 1,
+      hasPets: false,
+      note: '',
+      status: 'PENDING',
+      createdAt: '2026-12-21T10:00:00Z',
+    });
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+
+    expect(visibleText(tree)).toContain(listing.title);
+    expect(
+      tree.root.findAllByType(TextInput).find(node => node.props.accessibilityLabel === 'Mã tin công khai'),
+    ).toBeUndefined();
+
+    await press('Gửi yêu cầu xem');
+    expect(viewing.create).toHaveBeenCalledTimes(1);
+    expect(viewing.create).toHaveBeenCalledWith(
+      'session-token',
+      listing.id,
+      expect.objectContaining({ occupantCount: 1, hasPets: false }),
+    );
+    expect(visibleText(tree)).toContain('Yêu cầu đã được gửi với trạng thái PENDING.');
+    expect(pressableWithText('Gửi yêu cầu xem', tree)).toBeUndefined();
+
+    await press('Quay lại chi tiết phòng');
+    expect(visibleText(tree)).toContain('Chi tiết phòng');
+    expect(visibleText(tree)).toContain(listing.title);
+  });
+
+  it('clears stored token and closes viewing form when submit returns 401', async () => {
+    const listing = room('room-401', 'Phòng hết phiên');
+    storage.getToken.mockResolvedValue('expired-token');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+    viewing.create.mockRejectedValueOnce(new ApiError('Vui lòng đăng nhập để tiếp tục.', 401));
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+    await press('Gửi yêu cầu xem');
+
+    expect(storage.clear).toHaveBeenCalledTimes(1);
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.sessionToken).toBeNull();
+    expect(auth.props.externalNotice).toBe('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+  });
+
+  it('redirects to account with an expiry notice when another API clears the token while the viewing form is open', async () => {
+    const listing = room('room-bg-401', 'Phòng đang mở form');
+    const pendingSaved = deferred<Listing[]>();
+    storage.getToken.mockResolvedValue('expired-token');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+    saved.list.mockReturnValueOnce(pendingSaved.promise);
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+    expect(pressableWithText('Gửi yêu cầu xem', tree)).toBeDefined();
+
+    await act(async () => {
+      pendingSaved.reject(new ApiError('Vui lòng đăng nhập để tiếp tục.', 401));
+    });
+
+    expect(storage.clear).toHaveBeenCalledTimes(1);
+    expect(pressableWithText('Gửi yêu cầu xem', tree)).toBeUndefined();
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.sessionToken).toBeNull();
+    expect(auth.props.externalNotice).toBe('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    expect(pressableWithText('Tài khoản', tree)!.props.accessibilityState.selected).toBe(true);
+  });
+
+  it('ignores a late 401 from an unmounted viewing submit after signing into a new session', async () => {
+    const listing = room('room-stale-submit', 'Phòng gửi trễ');
+    const pendingSaved = deferred<Listing[]>();
+    const pendingSubmit = deferred<never>();
+    storage.getToken.mockResolvedValue('old-token');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+    saved.list.mockReturnValueOnce(pendingSaved.promise).mockResolvedValue([]);
+    viewing.create.mockReturnValueOnce(pendingSubmit.promise);
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+    act(() => { pressableWithText('Gửi yêu cầu xem', tree)!.props.onPress(); });
+    expect(viewing.create).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pendingSaved.reject(new ApiError('Expired old session', 401));
+    });
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.sessionToken).toBeNull();
+
+    await act(async () => {
+      auth.props.onSessionTokenChange('new-token');
+    });
+    expect(tree.root.findByType(AuthScreen).props.sessionToken).toBe('new-token');
+
+    await act(async () => {
+      pendingSubmit.reject(new ApiError('Late 401 from old session', 401));
+    });
+    expect(storage.clear).toHaveBeenCalledTimes(1);
+    expect(tree.root.findByType(AuthScreen).props.sessionToken).toBe('new-token');
+    expect(tree.root.findByType(AuthScreen).props.externalNotice).toBe('');
+  });
+
+  it('navigates to sign-in when pressing the top-right Đăng nhập button on the home screen', async () => {
+    api.list.mockResolvedValue([]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Đăng nhập');
+    expect(tree.root.findByType(AuthScreen)).toBeDefined();
   });
 });

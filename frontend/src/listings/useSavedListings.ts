@@ -40,8 +40,8 @@ export function useSavedListings() {
   }, [changeSession]);
 
   const expireSession = useCallback(() => {
-    changeSession(null);
     authSessionStorage.clear().catch(() => undefined);
+    changeSession(null);
   }, [changeSession]);
 
   const refreshSaved = useCallback(async () => {
