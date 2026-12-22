@@ -113,6 +113,53 @@ class ListingFlowTest {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void creatingDraftFromClosedListingKeepsSourceAndPhotosIndependent() throws Exception {
+        String owner = bearer();
+        String other = bearer();
+        String area = "Copy " + UUID.randomUUID();
+        String firstPhoto = "https://example.test/first.jpg";
+        String secondPhoto = "https://example.test/second.jpg";
+        String source = createAndPublish(owner, "Tin nguồn", area, 2_200_000, 2, true,
+                List.of(firstPhoto, secondPhoto));
+        http.perform(patch("/api/v1/listings/{id}/status", source).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CLOSED\"}"))
+                .andExpect(status().isOk());
+
+        String copy = createListing(owner, "Tin bản sao", area, 2_400_000, 2, true, List.of(secondPhoto));
+        assertThat(copy).isNotEqualTo(source);
+        http.perform(get("/api/v1/me/listings").header("Authorization", owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(2))
+                .andExpect(jsonPath("$.data.items[0].id").value(copy))
+                .andExpect(jsonPath("$.data.items[0].status").value("DRAFT"))
+                .andExpect(jsonPath("$.data.items[0].monthlyRent").value(2_400_000))
+                .andExpect(jsonPath("$.data.items[0].photos.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].photos[0].imageUrl").value(secondPhoto))
+                .andExpect(jsonPath("$.data.items[1].id").value(source))
+                .andExpect(jsonPath("$.data.items[1].status").value("CLOSED"))
+                .andExpect(jsonPath("$.data.items[1].monthlyRent").value(2_200_000))
+                .andExpect(jsonPath("$.data.items[1].photos.length()").value(2))
+                .andExpect(jsonPath("$.data.items[1].photos[0].imageUrl").value(firstPhoto))
+                .andExpect(jsonPath("$.data.items[1].photos[1].imageUrl").value(secondPhoto));
+        http.perform(get("/api/v1/me/listings").header("Authorization", other))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isEmpty());
+        http.perform(get("/api/v1/listings").param("area", area))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get("/api/v1/listings/{id}", copy)).andExpect(status().isNotFound());
+
+        http.perform(patch("/api/v1/listings/{id}/status", copy).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        http.perform(get("/api/v1/listings").param("area", area))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(copy))
+                .andExpect(jsonPath("$.data[0].photos[0].imageUrl").value(secondPhoto));
+    }
+
     private String createAndPublish(
             String owner, String title, String ward, int rent, int occupants, boolean pets, List<String> imageUrls)
             throws Exception {

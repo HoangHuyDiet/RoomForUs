@@ -10,6 +10,7 @@ public final class MessageKeyConstant {
     public static final String REGISTERED = "auth.registered";
     public static final String SIGNED_IN = "auth.signed-in";
     public static final String PROFILE_LOADED = "auth.profile-loaded";
+    public static final String PHONE_UPDATED = "auth.phone-updated";
     public static final String LISTING_SUCCESS = "listing.success";
     public static final String LISTING_FORBIDDEN = "listing.forbidden";
     public static final String LISTING_NOT_FOUND = "listing.not-found";

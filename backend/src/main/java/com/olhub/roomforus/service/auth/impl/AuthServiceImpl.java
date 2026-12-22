@@ -89,7 +89,16 @@ public class AuthServiceImpl implements AuthService {
         return email.toLowerCase(Locale.ROOT);
     }
 
+    @Override
+    @Transactional
+    public UserResponse updatePhone(UUID id, String phone) {
+        var user = users.findById(id)
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        user.setPhone(phone);
+        return toResponse(user);
+    }
+
     private UserResponse toResponse(User user) {
-        return new UserResponse(user.getId(), user.getFullName(), user.getEmail());
+        return new UserResponse(user.getId(), user.getFullName(), user.getEmail(), user.getPhone());
     }
 }
