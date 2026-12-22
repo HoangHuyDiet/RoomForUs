@@ -73,10 +73,12 @@ function PrimaryAction({
 export default function AuthScreen({
   sessionToken,
   onSessionTokenChange,
+  externalNotice,
   showOwnerEntry = true,
 }: {
   sessionToken?: string | null;
   onSessionTokenChange?: (token: string | null) => void;
+  externalNotice?: string;
   showOwnerEntry?: boolean;
 }) {
   const [registering, setRegistering] = useState(false);
@@ -272,18 +274,56 @@ export default function AuthScreen({
 
   if (restoreState !== 'ready') {
     return (
-      <View style={[styles.screen, styles.content]}>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={styles.restoreContent}
+      >
+        <Text style={styles.eyebrow}>TÀI KHOẢN CỦA BẠN</Text>
+        <Text accessibilityRole="header" style={styles.restoreTitle}>
+          Tài khoản
+        </Text>
+        <Text style={styles.restoreSub}>
+          Đăng nhập để quản lý tin đăng và yêu cầu xem phòng.
+        </Text>
         {restoreState === 'loading' ? (
-          <ActivityIndicator accessibilityLabel="Đang tải tài khoản" color={colors.green} />
+          <View style={styles.restoreBox}>
+            <ActivityIndicator
+              accessibilityLabel="Đang tải tài khoản"
+              color={colors.green}
+            />
+          </View>
         ) : (
-          <>
-            <Text accessibilityRole="alert" style={styles.error}>
+          <View style={styles.restoreBox}>
+            <Text style={styles.restoreGlyph}>◯</Text>
+            <Text style={styles.restoreHeading}>Chưa tải được tài khoản</Text>
+            <Text accessibilityRole="alert" style={styles.restoreText}>
               Chưa tải được tài khoản. Kiểm tra kết nối rồi thử lại.
             </Text>
-            <PrimaryAction label="Thử lại" busy={false} onPress={() => setRestoreAttempt(n => n + 1)} />
-          </>
+            <View style={styles.restoreActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Đăng nhập"
+                onPress={() => {
+                  clearSession();
+                  setError('');
+                  setNotice('');
+                }}
+                style={styles.restorePrimary}
+              >
+                <Text style={styles.restorePrimaryText}>Đăng nhập</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Thử lại"
+                onPress={() => setRestoreAttempt(n => n + 1)}
+                style={styles.restoreSecondary}
+              >
+                <Text style={styles.link}>Thử lại</Text>
+              </Pressable>
+            </View>
+          </View>
         )}
-      </View>
+      </ScrollView>
     );
   }
 
@@ -421,9 +461,9 @@ export default function AuthScreen({
                 {error}
               </Text>
             ) : null}
-            {notice ? (
+            {notice || externalNotice ? (
               <Text accessibilityRole="alert" style={styles.notice}>
-                {notice}
+                {notice || externalNotice}
               </Text>
             ) : null}
             <PrimaryAction
@@ -529,4 +569,77 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
   },
   name: { color: colors.ink, fontSize: 20, fontWeight: '700' },
+  eyebrow: {
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+  },
+  restoreContent: {
+    flexGrow: 1,
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    paddingBottom: 24,
+  },
+  restoreTitle: {
+    color: colors.ink,
+    fontSize: 27,
+    lineHeight: 34,
+    fontWeight: '800',
+    marginTop: 8,
+  },
+  restoreSub: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 6,
+  },
+  restoreBox: {
+    flex: 1,
+    minHeight: 280,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    gap: 12,
+  },
+  restoreGlyph: { color: colors.green, fontSize: 46, lineHeight: 54 },
+  restoreHeading: {
+    color: colors.ink,
+    fontSize: 16,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  restoreText: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  restoreActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  restorePrimary: {
+    minHeight: 48,
+    minWidth: 128,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restorePrimaryText: { color: colors.white, fontSize: 14, fontWeight: '700' },
+  restoreSecondary: {
+    minHeight: 48,
+    minWidth: 108,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

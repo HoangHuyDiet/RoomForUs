@@ -1,9 +1,10 @@
 import React from 'react';
-import { Image, Text, TextInput } from 'react-native';
+import { Image, Switch, Text, TextInput } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { launchImageLibrary } from 'react-native-image-picker';
 import AuthScreen from '../src/auth/AuthScreen';
 import { authSessionStorage } from '../src/auth/sessionStorage';
+import ViewingRequestScreen from '../src/listings/ViewingRequestScreen';
 
 jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(),
@@ -94,6 +95,16 @@ test.each(['network', 'server'])('keeps the token and retries after a %s error',
   await ReactTestRenderer.act(async () => { button('Thử lại').props.onPress(); });
   expect(texts()).toContain('Anna');
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('allows switching to the sign-in screen from the failed account restore view', async () => {
+  fetchMock.mockRejectedValueOnce(new Error('offline'));
+  await openStoredAccount();
+  expect(texts()).toContain('Chưa tải được tài khoản');
+  await ReactTestRenderer.act(async () => { button('Đăng nhập').props.onPress(); });
+  expect(await authSessionStorage.getToken()).toBeNull();
+  expect(field('Email')).toBeDefined();
+  expect(button('Đăng nhập')).toBeDefined();
 });
 
 test('clears a stored token when its own profile request returns 401', async () => {
@@ -433,4 +444,229 @@ test('creates a draft from Tin của tôi and publishes it with the owner token'
       body: JSON.stringify({ status: 'PUBLISHED' }),
     }),
   );
+});
+
+async function renderViewingForm(
+  listing: {
+    id: string;
+    title: string;
+    provinceCity: string;
+    wardCommune: string;
+    maxOccupants: number;
+    petsAllowed: boolean;
+  },
+  callbacks: { onBack?: jest.Mock; onExpired?: jest.Mock } = {},
+) {
+  const onBack = callbacks.onBack ?? jest.fn();
+  const onExpired = callbacks.onExpired ?? jest.fn();
+  let formView!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    formView = ReactTestRenderer.create(
+      <ViewingRequestScreen
+        token="direct-token"
+        listing={listing}
+        onBack={onBack}
+        onExpired={onExpired}
+      />,
+    );
+  });
+  return {
+    formView,
+    onBack,
+    onExpired,
+    input: (label: string) =>
+      formView.root
+        .findAllByType(TextInput)
+        .find(item => item.props.accessibilityLabel === label),
+    pressable: (label: string) =>
+      formView.root.findAll(
+        item =>
+          item.props.accessibilityLabel === label &&
+          typeof item.props.onPress === 'function',
+      )[0],
+    allTexts: () =>
+      formView.root.findAllByType(Text).map(item => item.props.children),
+  };
+}
+
+test('submits directly for a listing and locks re-submit on confirmation screen', async () => {
+  const listing = {
+    id: 'listing-direct',
+    title: 'Phòng mở từ chi tiết',
+    provinceCity: 'Hà Nội',
+    wardCommune: 'Đống Đa',
+    maxOccupants: 3,
+    petsAllowed: true,
+  };
+  const future = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+  const date = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}`;
+  const time = `${String(future.getHours()).padStart(2, '0')}:${String(future.getMinutes()).padStart(2, '0')}`;
+  fetchMock.mockResolvedValueOnce(
+    response(
+      {
+        id: 'request-direct',
+        listingId: listing.id,
+        requesterId: user.id,
+        preferredAt: future.toISOString(),
+        occupantCount: 2,
+        hasPets: false,
+        note: 'Xem buổi chiều',
+        status: 'PENDING',
+        createdAt: future.toISOString(),
+      },
+      '',
+      201,
+    ),
+  );
+
+  const { formView, onBack, input, pressable, allTexts } =
+    await renderViewingForm(listing);
+  try {
+    expect(input('Mã tin công khai')).toBeUndefined();
+
+    await ReactTestRenderer.act(() => {
+      input('Ngày xem')!.props.onChangeText(date);
+      input('Giờ xem')!.props.onChangeText(time);
+      input('Số người ở')!.props.onChangeText('2');
+      input('Ghi chú')!.props.onChangeText('Xem buổi chiều');
+    });
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(
+        /\/api\/v1\/listings\/listing-direct\/viewing-requests$/,
+      ),
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer direct-token',
+        }),
+      }),
+    );
+    expect(allTexts()).toContain('Yêu cầu đã được gửi với trạng thái PENDING.');
+    expect(pressable('Gửi yêu cầu xem')).toBeUndefined();
+
+    await ReactTestRenderer.act(() =>
+      pressable('Quay lại chi tiết phòng')!.props.onPress(),
+    );
+    expect(onBack).toHaveBeenCalledTimes(1);
+  } finally {
+    await ReactTestRenderer.act(() => formView.unmount());
+  }
+});
+
+test('rejects past and nonexistent calendar dates without calling backend', async () => {
+  const { formView, input, pressable, allTexts } = await renderViewingForm({
+    id: 'listing-date',
+    title: 'Phòng kiểm tra ngày',
+    provinceCity: 'Hà Nội',
+    wardCommune: 'Cầu Giấy',
+    maxOccupants: 2,
+    petsAllowed: true,
+  });
+  try {
+    await ReactTestRenderer.act(() => {
+      input('Ngày xem')!.props.onChangeText('2020-01-01');
+      input('Giờ xem')!.props.onChangeText('10:00');
+    });
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+    expect(allTexts()).toContain('Thời gian xem phòng phải ở trong tương lai.');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    for (const [invalidDate, invalidTime] of [
+      ['2027-02-30', '10:00'],
+      ['2027-04-31', '10:00'],
+      ['2027-05-10', '25:00'],
+    ]) {
+      await ReactTestRenderer.act(() => {
+        input('Ngày xem')!.props.onChangeText(invalidDate);
+        input('Giờ xem')!.props.onChangeText(invalidTime);
+      });
+      await ReactTestRenderer.act(async () =>
+        pressable('Gửi yêu cầu xem')!.props.onPress(),
+      );
+      expect(allTexts()).toContain('Thời gian xem phòng không hợp lệ.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  } finally {
+    await ReactTestRenderer.act(() => formView.unmount());
+  }
+});
+
+test('displays backend rejection reasons for closed listing, changed pet policy, duplicate, and calls onExpired on 401', async () => {
+  const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const date = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}`;
+  const time = `${String(future.getHours()).padStart(2, '0')}:${String(future.getMinutes()).padStart(2, '0')}`;
+  const { formView, onExpired, input, pressable, allTexts } =
+    await renderViewingForm({
+      id: 'listing-errors',
+      title: 'Phòng kiểm tra lỗi backend',
+      provinceCity: 'Hà Nội',
+      wardCommune: 'Cầu Giấy',
+      maxOccupants: 2,
+      petsAllowed: true,
+    });
+  try {
+    fetchMock
+      .mockResolvedValueOnce(
+        response(
+          null,
+          'Tin phòng này hiện không còn công khai để nhận yêu cầu xem.',
+          400,
+        ),
+      )
+      .mockResolvedValueOnce(
+        response(null, 'Phòng này không cho phép mang theo thú cưng.', 400),
+      )
+      .mockResolvedValueOnce(
+        response(
+          null,
+          'Bạn đã gửi yêu cầu đang chờ cho lịch xem này.',
+          409,
+        ),
+      )
+      .mockResolvedValueOnce(
+        response(null, 'Vui lòng đăng nhập để tiếp tục.', 401),
+      );
+
+    await ReactTestRenderer.act(() => {
+      input('Ngày xem')!.props.onChangeText(date);
+      input('Giờ xem')!.props.onChangeText(time);
+    });
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+    expect(allTexts()).toContain(
+      'Tin phòng này hiện không còn công khai để nhận yêu cầu xem.',
+    );
+
+    await ReactTestRenderer.act(() => {
+      formView.root.findByType(Switch).props.onValueChange(true);
+    });
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+    expect(allTexts()).toContain(
+      'Phòng này không cho phép mang theo thú cưng.',
+    );
+
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+    expect(allTexts()).toContain(
+      'Bạn đã gửi yêu cầu đang chờ cho lịch xem này.',
+    );
+
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+    expect(onExpired).toHaveBeenCalledTimes(1);
+  } finally {
+    await ReactTestRenderer.act(() => formView.unmount());
+  }
 });
