@@ -14,6 +14,15 @@ type Comparison =
   | { step: 'unavailable'; rooms: ListingSummary[] }
   | { step: 'ready'; rooms: [Listing, Listing] };
 
+type Detail = {
+  status: 'loading' | 'error' | 'ready';
+  room: Listing;
+};
+
+function isUnavailable(error: unknown) {
+  return error instanceof ApiError && error.status === 404;
+}
+
 type Props = {
   listings: ListingSummary[];
   onExit: () => void;
@@ -29,7 +38,7 @@ export default function SavedComparison({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [limitReached, setLimitReached] = useState(false);
   const [comparison, setComparison] = useState<Comparison>({ step: 'select' });
-  const [detail, setDetail] = useState<Listing | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
   const sequence = useRef(0);
 
   // Keep tap order even when the saved list is sorted differently.
@@ -40,12 +49,12 @@ export default function SavedComparison({
   useEffect(() => () => { sequence.current += 1; }, []);
 
   function back() {
+    sequence.current += 1;
     if (detail) {
       setDetail(null);
     } else if (comparison.step === 'select') {
       onExit();
     } else {
-      sequence.current += 1;
       setComparison({ step: 'select' });
       setLimitReached(false);
     }
@@ -69,6 +78,14 @@ export default function SavedComparison({
     }
   }
 
+  function showUnavailable(rooms: ListingSummary[]) {
+    const closedIds = new Set(rooms.map(room => room.id));
+    closedIds.forEach(onUnavailable);
+    setSelectedIds(ids => ids.filter(id => !closedIds.has(id)));
+    setDetail(null);
+    setComparison({ step: 'unavailable', rooms });
+  }
+
   async function compare() {
     if (selected.length !== 2) return;
     const request = ++sequence.current;
@@ -78,12 +95,10 @@ export default function SavedComparison({
 
     const closed = selected.filter((_, index) => {
       const result = results[index];
-      return result.status === 'rejected' && result.reason instanceof ApiError && result.reason.status === 404;
+      return result.status === 'rejected' && isUnavailable(result.reason);
     });
     if (closed.length) {
-      closed.forEach(room => onUnavailable(room.id));
-      setSelectedIds(selected.filter(room => !closed.includes(room)).map(room => room.id));
-      setComparison({ step: 'unavailable', rooms: closed });
+      showUnavailable(closed);
     } else if (results[0].status === 'fulfilled' && results[1].status === 'fulfilled') {
       setComparison({ step: 'ready', rooms: [results[0].value, results[1].value] });
     } else {
@@ -91,21 +106,45 @@ export default function SavedComparison({
     }
   }
 
-  if (detail) return renderDetail(detail, back);
+  async function openDetail(room: Listing) {
+    if (comparison.step !== 'ready') return;
+    const request = ++sequence.current;
+    setDetail({ status: 'loading', room });
+    try {
+      const fresh = await publicListingApi.detail(room.id);
+      if (request !== sequence.current) return;
+      const [left, right] = comparison.rooms;
+      setComparison({
+        step: 'ready',
+        rooms: left.id === room.id ? [fresh, right] : [left, fresh],
+      });
+      onOpenDetail();
+      setDetail({ status: 'ready', room: fresh });
+    } catch (error) {
+      if (request !== sequence.current) return;
+      if (isUnavailable(error)) showUnavailable([room]);
+      else setDetail({ status: 'error', room });
+    }
+  }
+
+  if (detail?.status === 'ready') return renderDetail(detail.room, back);
 
   const picking = comparison.step === 'select';
+  const backLabel = picking ? 'Quay lại Đã lưu' : 'Quay lại chọn phòng';
   return (
     <View style={[styles.page, { paddingTop: insets.top, paddingBottom: Math.max(12, insets.bottom) }]}>
       <View style={styles.header}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={picking ? 'Quay lại Đã lưu' : 'Quay lại chọn phòng'}
+          accessibilityLabel={detail ? 'Quay lại so sánh' : backLabel}
           onPress={back}
           style={styles.back}
         >
           <Text style={styles.arrow}>‹</Text>
         </Pressable>
-        <Text accessibilityRole="header" style={styles.title}>{picking ? 'Chọn phòng để so sánh' : 'So sánh phòng'}</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          {detail ? 'Chi tiết phòng' : picking ? 'Chọn phòng để so sánh' : 'So sánh phòng'}
+        </Text>
       </View>
 
       {picking && (
@@ -150,16 +189,16 @@ export default function SavedComparison({
           </View>
         </>
       )}
-      {comparison.step === 'loading' && (
+      {(comparison.step === 'loading' || detail?.status === 'loading') && (
         <View style={styles.status}>
           <ActivityIndicator color={colors.green} />
-          <Text style={styles.note}>Đang tải thông tin hai phòng...</Text>
+          <Text style={styles.note}>{detail ? 'Đang tải chi tiết phòng...' : 'Đang tải thông tin hai phòng...'}</Text>
         </View>
       )}
-      {comparison.step === 'error' && (
+      {(comparison.step === 'error' || detail?.status === 'error') && (
         <View style={styles.status}>
           <Text accessibilityRole="alert" style={styles.note}>Chưa tải được thông tin phòng. Hãy kiểm tra kết nối và thử lại.</Text>
-          <ActionButton label="Thử lại" onPress={compare} />
+          <ActionButton label="Thử lại" onPress={detail ? () => openDetail(detail.room) : compare} />
         </View>
       )}
       {comparison.step === 'unavailable' && (
@@ -170,11 +209,8 @@ export default function SavedComparison({
           <ActionButton label="Chọn phòng khác" onPress={back} />
         </View>
       )}
-      {comparison.step === 'ready' && (
-        <ComparisonTable rooms={comparison.rooms} onOpen={room => {
-          onOpenDetail();
-          setDetail(room);
-        }} />
+      {comparison.step === 'ready' && !detail && (
+        <ComparisonTable rooms={comparison.rooms} onOpen={openDetail} />
       )}
     </View>
   );

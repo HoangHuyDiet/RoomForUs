@@ -164,15 +164,82 @@ describe('public listing screens', () => {
         'Phòng số hai, Nội thất, Cơ bản',
       ]));
       expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['first.jpg', 'second.jpg']);
+      api.detail
+        .mockResolvedValueOnce({ ...a, photoUrls: ['updated.jpg', 'extra.jpg'] })
+        .mockResolvedValueOnce({ ...b, photoUrls: ['second.jpg'] });
       await tap('Xem chi tiết Phòng số một');
+      expect(tree.root.findByType(Image).props.source.uri).toBe('updated.jpg');
       await tap('Ảnh tiếp theo');
       expect(tree.root.findByType(Image).props.source.uri).toBe('extra.jpg');
       await tap('Quay lại so sánh');
+      expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['updated.jpg', 'second.jpg']);
       await tap('Xem chi tiết Phòng số hai');
       expect(tree.root.findByType(Image).props.source.uri).toBe('second.jpg');
       await tap('Quay lại so sánh');
       expect(visibleText(tree)).toContain('So sánh phòng');
-      expect(api.detail).toHaveBeenCalledTimes(2);
+      expect(api.detail.mock.calls).toEqual([['a'], ['b'], ['a'], ['b']]);
+    });
+
+    it('replaces only the room closed after the comparison table was loaded', async () => {
+      const recheck = deferred<Listing>();
+      api.detail.mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockReturnValueOnce(recheck.promise);
+      await comparePair();
+      await tap('Xem chi tiết Phòng số hai');
+      expect(visibleText(tree)).not.toContain('Còn phòng');
+      expect(visibleText(tree)).toContain('Đang tải chi tiết phòng');
+      await act(async () => { recheck.reject(new ApiError('Closed', 404)); });
+      expect(visibleText(tree)).toContain('“Phòng số hai” không còn khả dụng.');
+      expect(visibleText(tree)).not.toContain('Còn phòng');
+      await press('Chọn phòng khác');
+      expect(visibleText(tree)).not.toContain(b.title);
+      expect(visibleText(tree)).toContain('Đã chọn 1/2');
+      await press(c.title);
+      api.detail.mockResolvedValueOnce(a).mockResolvedValueOnce(c);
+      await press('So sánh');
+      expect(api.detail.mock.calls).toEqual([['a'], ['b'], ['b'], ['a'], ['c']]);
+      expect(saved.remove).not.toHaveBeenCalled();
+    });
+
+    it('retries only the opened detail on a network error without showing a stale preview', async () => {
+      api.detail.mockResolvedValueOnce(a).mockResolvedValueOnce(b)
+        .mockRejectedValueOnce(new Error('Offline'))
+        .mockResolvedValueOnce({ ...a, description: 'Thông tin mới nhất' });
+      await comparePair();
+      await tap('Xem chi tiết Phòng số một');
+      expect(visibleText(tree)).not.toContain('Còn phòng');
+      expect(visibleText(tree)).not.toContain(a.description);
+      await press('Thử lại');
+      expect(api.detail.mock.calls).toEqual([['a'], ['b'], ['a'], ['a']]);
+      expect(visibleText(tree)).toContain('Thông tin mới nhất');
+      await tap('Quay lại so sánh');
+      expect(visibleText(tree)).toContain('Giá thuê mỗi tháng');
+    });
+
+    it('ignores a late detail 404 after returning to the table and opening the other room', async () => {
+      const late = deferred<Listing>();
+      api.detail.mockResolvedValueOnce(a).mockResolvedValueOnce(b)
+        .mockReturnValueOnce(late.promise).mockResolvedValueOnce(b);
+      await comparePair();
+      await tap('Xem chi tiết Phòng số một');
+      expect(api.detail.mock.calls).toEqual([['a'], ['b'], ['a']]);
+      await tap('Quay lại so sánh');
+      await tap('Xem chi tiết Phòng số hai');
+      await act(async () => { late.reject(new ApiError('Closed', 404)); });
+      expect(visibleText(tree)).toContain(b.title);
+      expect(visibleText(tree)).not.toContain('không còn khả dụng');
+      await tap('Quay lại so sánh');
+      expect(visibleText(tree)).toContain(a.title);
+    });
+
+    it('stays on the table if the user backs out before detail loading finishes', async () => {
+      const late = deferred<Listing>();
+      api.detail.mockResolvedValueOnce(a).mockResolvedValueOnce(b).mockReturnValueOnce(late.promise);
+      await comparePair();
+      await tap('Xem chi tiết Phòng số hai');
+      await tap('Quay lại so sánh');
+      await act(async () => { late.resolve(b); });
+      expect(visibleText(tree)).toContain('Giá thuê mỗi tháng');
+      expect(visibleText(tree)).not.toContain('Còn phòng');
     });
 
     it('keeps the available room and replaces only the one that returned 404', async () => {

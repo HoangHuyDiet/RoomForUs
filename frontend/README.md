@@ -107,7 +107,8 @@ Chạy app và backend như hướng dẫn trên. Dùng tài khoản chủ phòn
 2. Chọn hai phòng. Chạm phòng thứ ba và kiểm tra ứng dụng giữ hai lựa chọn cũ, báo giới hạn. Chụp màn hình có bộ đếm `2/2`.
 3. Bấm **So sánh**. Đối chiếu ảnh, tên, khu vực, giá nguyên đồng, diện tích, số người, nội thất và thú cưng với tin đã đăng. Chụp bảng, mở **Xem chi tiết** của mỗi phòng rồi quay lại bảng.
 4. Quay về chọn phòng. Nếu dùng USB và cổng 8080, chạy `adb reverse --remove tcp:8080` rồi bấm **So sánh**. Sau khi thấy lỗi, chạy `adb reverse tcp:8080 tcp:8080` và bấm **Thử lại**. Hai lựa chọn phải được giữ nguyên.
-5. Quay về chọn phòng, giữ nguyên hai lựa chọn. Dùng tài khoản chủ trên thiết bị khác để đóng một tin đã chọn. Bấm **So sánh** và kiểm tra thông báo nêu đúng tên tin. Bấm **Chọn phòng khác** rồi chọn tin thứ ba thay cho tin đã đóng. So sánh lại với phòng còn mở.
+5. Giữ nguyên bảng so sánh đã tải xong. Dùng tài khoản chủ trên thiết bị khác hoặc Swagger để đóng một tin thử nghiệm đang có trong bảng. Bấm **Xem chi tiết** ở cột của tin vừa đóng. Kiểm tra ứng dụng báo đúng tên tin không còn khả dụng và không hiện **Còn phòng**. Bấm **Chọn phòng khác**, kiểm tra phòng còn mở vẫn được chọn (`1/2`) rồi chọn tin thứ ba và so sánh lại.
+   - Để kiểm tra trường hợp tin đóng trước khi tải bảng, dùng thêm một tin thử nghiệm và đóng tin đó sau khi chọn đủ hai phòng, trước khi bấm **So sánh**.
 6. Thoát chế độ chọn, đăng xuất và đổi tài khoản. Sau khi lưu phòng bằng tài khoản mới, mở chế độ chọn và kiểm tra bộ đếm bắt đầu từ `0/2`.
 
 Danh sách lấy từ `GET /api/v1/saved-listings`. Mỗi lần so sánh gọi song song `GET /api/v1/listings/{id}` cho hai ID. Chạy `npm.cmd test -- --runInBand -t RF-11` trong thư mục `frontend` để kiểm tra tự động với API giả lập.
