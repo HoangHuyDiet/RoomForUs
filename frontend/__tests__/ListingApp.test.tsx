@@ -353,6 +353,38 @@ describe('public listing screens', () => {
     expect(tree.root.findByProps({ accessibilityLabel: 'Bỏ lưu phòng' }).props.disabled).toBe(false);
   });
 
+  it('refreshes the cover after editing in the account tab and keeps the active filter', async () => {
+    const before = { ...room('studio', 'Studio gần đại học'), monthlyRent: 2_900_000 };
+    const after = { ...before, photoUrls: ['new-cover.png'] };
+    api.list.mockResolvedValue([before]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Tối đa 3 triệu');
+    expect(visibleText(tree)).toContain('Chưa có ảnh phòng');
+    await press('Tài khoản');
+    api.list.mockResolvedValue([after]);
+    act(() => { tree.root.findByType(AuthScreen).props.onPublicListingsChanged(); });
+    await press('Tìm phòng');
+    expect(tree.root.findByType(Image).props.source.uri).toBe('new-cover.png');
+    expect(api.list.mock.calls.at(-1)?.[0].maxPrice).toBe('3000000');
+    expect(visibleText(tree)).not.toContain('Chưa có ảnh phòng');
+  });
+
+  it('keeps the last public results if refreshing the search tab fails', async () => {
+    const studio = { ...room('studio', 'Studio thực tế'), photoUrls: ['cover.jpg'] };
+    api.list.mockResolvedValueOnce([studio]).mockRejectedValueOnce(new Error('Offline'));
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Tài khoản');
+    act(() => { tree.root.findByType(AuthScreen).props.onPublicListingsChanged(); });
+    await press('Tìm phòng');
+    expect(visibleText(tree)).toContain(studio.title);
+    expect(visibleText(tree)).toContain('Chưa cập nhật được danh sách');
+    expect(visibleText(tree)).not.toContain('Đang xem JSON mẫu');
+    api.list.mockResolvedValueOnce([{ ...studio, photoUrls: [] }]);
+    await press('Tìm phòng');
+    expect(visibleText(tree)).toContain('Chưa có ảnh phòng');
+    expect(visibleText(tree)).not.toContain('Chưa cập nhật được danh sách');
+  });
+
   it('refreshes saved rooms when the tab is reopened', async () => {
     const listing = room('removed', 'Phòng vừa đóng');
     storage.getToken.mockResolvedValue('A');
@@ -517,6 +549,8 @@ describe('public listing screens', () => {
     await act(async () => { pending.resolve({ ...listing, photoUrls: ['updated'] }); });
     expect(tree.root.findByType(Image).props.source.uri).toBe('updated');
     expect(visibleText(tree).replace(/,/g, '')).toContain('1 / 1');
+    await press('‹  Quay lại danh sách');
+    expect(tree.root.findByType(Image).props.source.uri).toBe('updated');
   });
 
   it('blocks an inverted price range but allows equal bounds', async () => {

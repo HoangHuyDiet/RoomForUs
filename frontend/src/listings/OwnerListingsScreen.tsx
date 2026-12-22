@@ -20,7 +20,12 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import { listingApi, listingImageSource } from './api';
 import type { Listing, ListingInput, ListingStatus } from './api';
 
-type Props = { token: string; onBack: () => void; onExpired: () => void };
+type Props = {
+  token: string;
+  onBack: () => void;
+  onExpired: () => void;
+  onPublicListingsChanged?: () => void;
+};
 type Form = Omit<
   ListingInput,
   'monthlyRent' | 'areaM2' | 'maxOccupants' | 'photos'
@@ -146,6 +151,7 @@ export default function OwnerListingsScreen({
   token,
   onBack,
   onExpired,
+  onPublicListingsChanged,
 }: Props) {
   const [items, setItems] = useState<Listing[]>([]);
   const [nextPage, setNextPage] = useState<number | null>(null);
@@ -272,8 +278,10 @@ export default function OwnerListingsScreen({
     if (!editor) return;
     run(async () => {
       const input = listingInput(editor.form);
-      if (editor.id) await listingApi.update(token, editor.id, input);
-      else await listingApi.create(token, input);
+      const saved = editor.id
+        ? await listingApi.update(token, editor.id, input)
+        : await listingApi.create(token, input);
+      if (saved.status === 'PUBLISHED') onPublicListingsChanged?.();
       setEditor(null);
       await load(0);
     });
@@ -346,6 +354,7 @@ export default function OwnerListingsScreen({
     const change = () =>
       run(async () => {
         const updated = await listingApi.status(token, listing.id, status);
+        onPublicListingsChanged?.();
         setItems(previous =>
           previous.map(item => (item.id === updated.id ? updated : item)),
         );

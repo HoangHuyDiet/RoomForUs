@@ -171,6 +171,41 @@ test('keeps sign-in visible and displays an invalid credentials response', async
   expect(button('Đăng nhập')).toBeDefined();
 });
 
+test('notifies public search only after saving the new photo of a published listing', async () => {
+  const onChange = jest.fn();
+  const listing = {
+    id: 'studio', title: 'Studio gần đại học', description: 'Có ban công',
+    provinceCity: 'Hà Nội', wardCommune: 'Hà Đông', streetAddress: '22 Trần Phú',
+    monthlyRent: 3500000, areaM2: 30, maxOccupants: 3, furnished: true,
+    petsAllowed: true, status: 'PUBLISHED', photos: [],
+  };
+  const imageUrl = 'http://127.0.0.1:8080/api/v1/listing-images/12345678-1234-4234-8234-123456789abc';
+  const updated = { ...listing, photos: [{ imageUrl, sortOrder: 0 }] };
+  jest.mocked(launchImageLibrary).mockResolvedValueOnce({
+    assets: [{ uri: 'file:///studio.png', type: 'image/png', fileName: 'studio.png' }],
+  });
+  fetchMock
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(response({ items: [listing], page: 0, totalPages: 1 }))
+    .mockResolvedValueOnce(response({ imageUrl }, '', 201))
+    .mockResolvedValueOnce(response(null, 'Lưu thất bại', 500))
+    .mockResolvedValueOnce(response(updated))
+    .mockResolvedValueOnce(response({ items: [updated], page: 0, totalPages: 1 }));
+
+  await ReactTestRenderer.act(async () => {
+    view.update(<AuthScreen sessionToken="owner" onPublicListingsChanged={onChange} />);
+  });
+  await ReactTestRenderer.act(async () => button('Tin của tôi').props.onPress());
+  await ReactTestRenderer.act(() => button('Sửa tin').props.onPress());
+  await ReactTestRenderer.act(async () => button('Chọn ảnh từ bộ sưu tập').props.onPress());
+  expect(onChange).not.toHaveBeenCalled();
+  await ReactTestRenderer.act(async () => button('Lưu thay đổi').props.onPress());
+  expect(onChange).not.toHaveBeenCalled();
+  await ReactTestRenderer.act(async () => button('Lưu thay đổi').props.onPress());
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(view.root.findByType(Image).props.source.uri).toBe(imageUrl);
+});
+
 test('creates a draft from Tin của tôi and publishes it with the owner token', async () => {
   const selected = {
     assets: [

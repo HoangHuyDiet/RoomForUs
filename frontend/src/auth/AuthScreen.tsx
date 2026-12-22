@@ -73,9 +73,11 @@ function PrimaryAction({
 export default function AuthScreen({
   sessionToken,
   onSessionTokenChange,
+  onPublicListingsChanged,
 }: {
   sessionToken?: string | null;
   onSessionTokenChange?: (token: string | null) => void;
+  onPublicListingsChanged?: () => void;
 }) {
   const [registering, setRegistering] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -274,6 +276,7 @@ export default function AuthScreen({
         token={session.token}
         onBack={() => setShowListings(false)}
         onExpired={expireSession}
+        onPublicListingsChanged={onPublicListingsChanged}
       />
     );
   }

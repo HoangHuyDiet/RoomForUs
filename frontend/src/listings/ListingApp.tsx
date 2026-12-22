@@ -151,6 +151,7 @@ function ListingAppContent() {
   const [draft, setDraft] = useState<ListingFilters>(EMPTY_FILTERS);
   const [searchText, setSearchText] = useState('');
   const [listings, setListings] = useState<Listing[]>([]);
+  const [needsRefresh, setNeedsRefresh] = useState(true);
   const [dataSource, setDataSource] = useState<DataSource>('loading');
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -166,7 +167,7 @@ function ListingAppContent() {
   const pendingSearch = useRef<{ filters: ListingFilters } | null>(null);
   const detailRequestSequence = useRef(0);
 
-  const loadListings = useCallback(async (nextFilters: ListingFilters) => {
+  const loadListings = useCallback(async (nextFilters: ListingFilters, keepResultsOnError = false) => {
     // A retry with identical filters must still supersede the previous request.
     const request = { filters: nextFilters };
     pendingSearch.current = request;
@@ -179,6 +180,10 @@ function ListingAppContent() {
       setDataSource('api');
     } catch (error) {
       if (pendingSearch.current !== request) return;
+      if (keepResultsOnError) {
+        setErrorMessage('Chưa cập nhật được danh sách. Nhấn Tìm phòng để thử lại.');
+        return;
+      }
       const localResults = filterListings(SAMPLE_LISTINGS, nextFilters);
       setListings(localResults);
       setDataSource('sample');
@@ -194,8 +199,10 @@ function ListingAppContent() {
   }, []);
 
   useEffect(() => {
-    loadListings(EMPTY_FILTERS);
-  }, [loadListings]);
+    if (!needsRefresh || screen !== 'list') return;
+    setNeedsRefresh(false);
+    loadListings(filters, dataSource === 'api' && !pendingSearch.current);
+  }, [needsRefresh, screen, filters, dataSource, loadListings]);
 
   const currentFilters = useMemo(() => {
     const active: string[] = [];
@@ -253,6 +260,9 @@ function ListingAppContent() {
       if (requestSequence !== detailRequestSequence.current) return;
       setDetailImageIndex(0);
       setSelectedListing(detail);
+      if (dataSource === 'api') {
+        setListings(current => current.map(item => item.id === detail.id ? detail : item));
+      }
     } catch (error) {
       if (requestSequence !== detailRequestSequence.current) return;
       if (error instanceof ApiError && error.status === 404) {
@@ -384,7 +394,7 @@ function ListingAppContent() {
             )}
             <View style={styles.listEndSpace} />
           </ScrollView>
-          {showBottomBar && <BottomBar active="search" onSearch={() => setScreen('list')} onSaved={openSaved} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
+          {showBottomBar && <BottomBar active="search" onSearch={() => setNeedsRefresh(true)} onSaved={openSaved} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
       ) : null}
 
@@ -466,7 +476,11 @@ function ListingAppContent() {
             <Text style={styles.brand}>RoomForUs</Text>
           </View>
           <View style={styles.flex}>
-            <AuthScreen sessionToken={token} onSessionTokenChange={changeSession} />
+            <AuthScreen
+              sessionToken={token}
+              onSessionTokenChange={changeSession}
+              onPublicListingsChanged={() => setNeedsRefresh(true)}
+            />
           </View>
           {showBottomBar && <BottomBar active="account" onSearch={() => setScreen('list')} onSaved={openSaved} onAccount={() => setScreen('account')} bottomInset={insets.bottom} />}
         </>
@@ -963,7 +977,7 @@ const styles = StyleSheet.create({
   tipText: { flex: 1, color: colors.greenDark, fontSize: 12, lineHeight: 18 },
   filterFooter: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 9 },
   footerSpacer: { flex: 1 },
-  detailHeader: { height: 52, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  detailHeader: { paddingBottom: 6, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   detailBack: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7 },
   detailHeaderText: { color: colors.ink, fontSize: 14, fontWeight: '700' },
   galleryWrap: { marginHorizontal: 12, height: 238, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.subtle },
