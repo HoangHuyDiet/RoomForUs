@@ -115,6 +115,14 @@ export default function ViewingRequestScreen({
   const [submittedRequest, setSubmittedRequest] =
     useState<ViewingRequest | null>(null);
   const pending = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSubmittedRequest(null);
@@ -136,6 +144,9 @@ export default function ViewingRequestScreen({
   }, [onBack]);
 
   async function reportFailure(failure: unknown) {
+    if (!mounted.current) {
+      return;
+    }
     if (failure instanceof ApiError && failure.status === 401) {
       onExpired();
       return;
@@ -188,12 +199,17 @@ export default function ViewingRequestScreen({
         hasPets,
         note: note.trim(),
       });
+      if (!mounted.current) {
+        return;
+      }
       setSubmittedRequest(saved);
     } catch (failure) {
       await reportFailure(failure);
     } finally {
       pending.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }
 

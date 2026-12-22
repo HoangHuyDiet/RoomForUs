@@ -33,6 +33,8 @@ import {
 type Screen = 'list' | 'filters' | 'detail' | 'unavailable' | 'saved' | 'requests' | 'account' | 'viewingRequest';
 type DataSource = 'loading' | 'api' | 'sample';
 
+const SESSION_EXPIRED_NOTICE = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+
 function money(value: number) {
   if (value >= 1_000_000) {
     const millions = value / 1_000_000;
@@ -200,9 +202,18 @@ function ListingAppContent() {
     pendingRequestsAfterLogin.current = false;
     authSessionStorage.clear().catch(() => undefined);
     changeSession(null);
-    setAccountNotice('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    setAccountNotice(SESSION_EXPIRED_NOTICE);
     setScreen('account');
   }, [changeSession]);
+
+  useEffect(() => {
+    if (screen === 'viewingRequest' && !token) {
+      pendingViewingAfterLogin.current = false;
+      pendingRequestsAfterLogin.current = false;
+      setAccountNotice(SESSION_EXPIRED_NOTICE);
+      setScreen('account');
+    }
+  }, [screen, token]);
 
   const loadListings = useCallback(async (nextFilters: ListingFilters) => {
     // A retry with identical filters must still supersede the previous request.
@@ -370,12 +381,15 @@ function ListingAppContent() {
   }
 
   const filteredSamples = dataSource === 'sample';
-  const showBottomBar = screen === 'list' || screen === 'saved' || screen === 'requests' || screen === 'account';
+  const viewingSessionLost = screen === 'viewingRequest' && !token;
+  const activeScreen: Screen = viewingSessionLost ? 'account' : screen;
+  const activeAccountNotice = viewingSessionLost ? SESSION_EXPIRED_NOTICE : accountNotice;
+  const showBottomBar = activeScreen === 'list' || activeScreen === 'saved' || activeScreen === 'requests' || activeScreen === 'account';
 
   return (
     <View style={styles.app}>
       <StatusBar barStyle="dark-content" />
-      {screen === 'list' ? (
+      {activeScreen === 'list' ? (
         <>
           <ScrollView
             style={styles.flex}
@@ -475,7 +489,7 @@ function ListingAppContent() {
         </>
       ) : null}
 
-      {screen === 'filters' ? (
+      {activeScreen === 'filters' ? (
         <FilterScreen
           filters={draft}
           onChange={setDraft}
@@ -488,7 +502,7 @@ function ListingAppContent() {
         />
       ) : null}
 
-      {screen === 'detail' && !selectedListing && pendingDetail ? (
+      {activeScreen === 'detail' && !selectedListing && pendingDetail ? (
         <View style={styles.unavailableScreen}>
           <Text style={styles.emptyTitle}>{pendingDetail.title}</Text>
           {detailLoading ? (
@@ -503,7 +517,7 @@ function ListingAppContent() {
         </View>
       ) : null}
 
-      {screen === 'detail' && selectedListing ? (
+      {activeScreen === 'detail' && selectedListing ? (
         <DetailScreen
           listing={selectedListing}
           imageIndex={detailImageIndex}
@@ -522,7 +536,7 @@ function ListingAppContent() {
         />
       ) : null}
 
-      {screen === 'viewingRequest' && selectedListing && token ? (
+      {activeScreen === 'viewingRequest' && selectedListing && token ? (
         <ViewingRequestScreen
           token={token}
           listing={selectedListing}
@@ -534,7 +548,7 @@ function ListingAppContent() {
         />
       ) : null}
 
-      {screen === 'unavailable' ? (
+      {activeScreen === 'unavailable' ? (
         <UnavailableListingScreen
           onBack={backFromDetail}
           topInset={insets.top}
@@ -542,7 +556,7 @@ function ListingAppContent() {
         />
       ) : null}
 
-      {screen === 'saved' ? (
+      {activeScreen === 'saved' ? (
         <SavedScreen
           listings={savedListings}
           loading={savedLoading}
@@ -562,7 +576,7 @@ function ListingAppContent() {
         />
       ) : null}
 
-      {screen === 'requests' ? (
+      {activeScreen === 'requests' ? (
         <View style={styles.flex}>
           {token ? (
             <MyViewingRequestsScreen
@@ -588,7 +602,7 @@ function ListingAppContent() {
         </View>
       ) : null}
 
-      {screen === 'account' ? (
+      {activeScreen === 'account' ? (
         <>
           <View style={[styles.accountHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
             <Text style={styles.brand}>RoomForUs</Text>
@@ -597,7 +611,7 @@ function ListingAppContent() {
             <AuthScreen
               sessionToken={token}
               onSessionTokenChange={handleSessionTokenChange}
-              externalNotice={accountNotice}
+              externalNotice={activeAccountNotice}
             />
           </View>
           {showBottomBar && <BottomBar active="account" onSearch={openSearchTab} onSaved={openSaved} onRequests={openRequestsTab} onAccount={openAccountTab} bottomInset={insets.bottom} />}
