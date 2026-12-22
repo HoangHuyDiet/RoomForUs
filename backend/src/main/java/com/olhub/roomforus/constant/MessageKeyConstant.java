@@ -30,7 +30,6 @@ public final class MessageKeyConstant {
     public static final String VIEWING_REQUEST_NOT_FOUND = "viewing.not-found";
     public static final String VIEWING_FORBIDDEN_LIST = "viewing.forbidden-list";
     public static final String VIEWING_FORBIDDEN_OWNER_ACTION = "viewing.forbidden-owner-action";
-    public static final String VIEWING_FORBIDDEN_REQUESTER_ACTION = "viewing.forbidden-requester-action";
     public static final String VIEWING_INVALID_STATUS = "viewing.invalid-status";
     public static final String LISTING_NOT_OPEN = "viewing.listing-not-open";
 

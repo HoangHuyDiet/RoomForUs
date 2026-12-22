@@ -257,16 +257,16 @@ class ViewingRequestFlowTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        // Owner cannot cancel requester's request
+        // Owner cannot cancel requester's request (returns 404 like a missing request)
         http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"CANCELLED\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("VIEWING_REQUEST_NOT_FOUND"));
 
-        // Third party cannot accept, reject, or cancel
-        for (String target : new String[] {"ACCEPTED", "REJECTED", "CANCELLED"}) {
+        // Third party gets 403 for owner actions and 404 for cancel
+        for (String target : new String[] {"ACCEPTED", "REJECTED"}) {
             http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
                             .header("Authorization", bearer(outsiderId))
                             .contentType(MediaType.APPLICATION_JSON)
@@ -274,6 +274,12 @@ class ViewingRequestFlowTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
+        http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(outsiderId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("VIEWING_REQUEST_NOT_FOUND"));
 
         // Other user's /me/viewing-requests is isolated
         http.perform(get("/api/v1/me/viewing-requests")
@@ -312,16 +318,26 @@ class ViewingRequestFlowTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
 
+        // Re-sending CANCELLED by the original requester is idempotent and returns 200 with current status
         http.perform(patch("/api/v1/viewing-requests/" + pending.getId() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(pending.getId().toString()))
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"));
+
+        // Requester cannot cancel an already ACCEPTED or REJECTED request
+        ViewingRequest accepted = viewingRequest(listing.getId(), requesterId, ViewingRequest.Status.ACCEPTED);
+        http.perform(patch("/api/v1/viewing-requests/" + accepted.getId() + "/status")
                         .header("Authorization", bearer(requesterId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"CANCELLED\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
 
-        // Requester cannot cancel an already ACCEPTED request
-        ViewingRequest accepted = viewingRequest(listing.getId(), requesterId, ViewingRequest.Status.ACCEPTED);
-        http.perform(patch("/api/v1/viewing-requests/" + accepted.getId() + "/status")
+        ViewingRequest rejected = viewingRequest(listing.getId(), requesterId, ViewingRequest.Status.REJECTED);
+        http.perform(patch("/api/v1/viewing-requests/" + rejected.getId() + "/status")
                         .header("Authorization", bearer(requesterId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"CANCELLED\"}"))
@@ -340,6 +356,13 @@ class ViewingRequestFlowTest {
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"ACCEPTED\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("VIEWING_REQUEST_NOT_FOUND"));
+
+        http.perform(patch("/api/v1/viewing-requests/" + UUID.randomUUID() + "/status")
+                        .header("Authorization", bearer(requesterId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("VIEWING_REQUEST_NOT_FOUND"));
     }

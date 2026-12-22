@@ -3,6 +3,7 @@ package com.olhub.roomforus.service.viewing;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -140,22 +141,48 @@ class ViewingRequestServiceTest {
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.FORBIDDEN);
 
-        // Owner cannot CANCEL
+        // Owner cannot CANCEL (returns 404 to match non-existent request contract)
         assertThatThrownBy(() -> service().changeStatus(ownerId, requestId, ViewingRequestStatusRequest.Status.CANCELLED))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(ex -> {
-                    var business = (BusinessException) ex;
-                    assertThat(business.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
-                    assertThat(business.getMessageKey()).isEqualTo(MessageKeyConstant.VIEWING_FORBIDDEN_REQUESTER_ACTION);
-                });
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VIEWING_REQUEST_NOT_FOUND);
 
-        // Outsider cannot perform any action
-        for (var action : ViewingRequestStatusRequest.Status.values()) {
+        // Outsider gets 403 for owner actions and 404 for cancel
+        for (var action : List.of(
+                ViewingRequestStatusRequest.Status.ACCEPTED, ViewingRequestStatusRequest.Status.REJECTED)) {
             assertThatThrownBy(() -> service().changeStatus(outsiderId, requestId, action))
                     .isInstanceOf(BusinessException.class)
                     .extracting(ex -> ((BusinessException) ex).getErrorCode())
                     .isEqualTo(ErrorCode.FORBIDDEN);
         }
+        assertThatThrownBy(() -> service().changeStatus(outsiderId, requestId, ViewingRequestStatusRequest.Status.CANCELLED))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VIEWING_REQUEST_NOT_FOUND);
+    }
+
+    @Test
+    void requesterCancellingAlreadyCancelledRequestIsIdempotent() {
+        UUID ownerId = UUID.randomUUID();
+        UUID requesterId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+
+        ViewingRequest cancelled = pendingRequest(requestId, listingId, requesterId);
+        cancelled.setStatus(ViewingRequest.Status.CANCELLED);
+        Listing listing = listing(listingId, ownerId, Listing.Status.PUBLISHED, "Phòng test");
+        User requester = user(requesterId, "Minh Anh");
+
+        when(viewingRequests.lockById(requestId)).thenReturn(Optional.of(cancelled));
+        when(listings.findById(listingId)).thenReturn(Optional.of(listing));
+        when(users.findById(requesterId)).thenReturn(Optional.of(requester));
+
+        var result = service().changeStatus(requesterId, requestId, ViewingRequestStatusRequest.Status.CANCELLED);
+
+        assertThat(result.status()).isEqualTo("CANCELLED");
+        assertThat(result.listingTitle()).isEqualTo("Phòng test");
+        assertThat(result.requesterName()).isEqualTo("Minh Anh");
+        verify(viewingRequests, never()).flush();
     }
 
     @Test

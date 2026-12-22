@@ -126,18 +126,33 @@ public class ViewingRequestServiceImpl implements ViewingRequestService {
         log.info("(changeStatus) actor: {}, request: {}, status: {}", actorId, requestId, targetStatus);
         var request = viewingRequests.lockById(requestId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.VIEWING_REQUEST_NOT_FOUND));
+
+        if (targetStatus == ViewingRequestStatusRequest.Status.CANCELLED) {
+            if (!request.getRequesterId().equals(actorId)) {
+                throw new BusinessException(ErrorCode.VIEWING_REQUEST_NOT_FOUND);
+            }
+            var listing = listings.findById(request.getListingId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
+            if (request.getStatus() == ViewingRequest.Status.CANCELLED) {
+                var requester = users.findById(request.getRequesterId()).orElse(null);
+                return response(request, listing, requester);
+            }
+            if (request.getStatus() != ViewingRequest.Status.PENDING) {
+                throw new BusinessException(ErrorCode.INVALID_STATUS_TRANSITION, MessageKeyConstant.VIEWING_INVALID_STATUS);
+            }
+            request.setStatus(ViewingRequest.Status.CANCELLED);
+            viewingRequests.flush();
+            var requester = users.findById(request.getRequesterId()).orElse(null);
+            return response(request, listing, requester);
+        }
+
         var listing = (targetStatus == ViewingRequestStatusRequest.Status.ACCEPTED
                         ? listings.lockById(request.getListingId())
                         : listings.findById(request.getListingId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
 
-        if (targetStatus == ViewingRequestStatusRequest.Status.ACCEPTED
-                || targetStatus == ViewingRequestStatusRequest.Status.REJECTED) {
-            if (!listing.getOwnerId().equals(actorId)) {
-                throw new BusinessException(ErrorCode.FORBIDDEN, MessageKeyConstant.VIEWING_FORBIDDEN_OWNER_ACTION);
-            }
-        } else if (!request.getRequesterId().equals(actorId)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, MessageKeyConstant.VIEWING_FORBIDDEN_REQUESTER_ACTION);
+        if (!listing.getOwnerId().equals(actorId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, MessageKeyConstant.VIEWING_FORBIDDEN_OWNER_ACTION);
         }
 
         if (request.getStatus() != ViewingRequest.Status.PENDING) {
