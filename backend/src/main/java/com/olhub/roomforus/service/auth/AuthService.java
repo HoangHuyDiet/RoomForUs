@@ -13,4 +13,6 @@ public interface AuthService {
     LoginResponse login(LoginRequest request);
 
     UserResponse currentUser(UUID id);
+
+    UserResponse updatePhone(UUID id, String phone);
 }
