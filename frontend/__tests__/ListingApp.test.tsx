@@ -4,12 +4,14 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import { ApiError } from '../src/api/client';
 import AuthScreen from '../src/auth/AuthScreen';
 import ListingApp from '../src/listings/ListingApp';
+import { listingApi } from '../src/listings/api';
 import { publicListingApi } from '../src/listings/publicApi';
 import { savedListingApi } from '../src/listings/savedApi';
 import { authSessionStorage } from '../src/auth/sessionStorage';
 import type { Listing } from '../src/listings/types';
 
 jest.mock('../src/auth/AuthScreen', () => ({ __esModule: true, default: () => null }));
+jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn() }));
 jest.mock('../src/listings/publicApi', () => ({
   publicListingApi: { list: jest.fn(), detail: jest.fn() },
 }));
@@ -98,6 +100,23 @@ describe('public listing screens', () => {
       tree.root.findByProps({ accessibilityLabel: label }).props.onPress({ stopPropagation: jest.fn() });
     });
   }
+
+  it('opens the owner tab directly after signing in from that tab', async () => {
+    api.list.mockResolvedValue([]);
+    const mine = jest.spyOn(listingApi, 'mine').mockResolvedValue({ items: [], page: 0, totalPages: 0 });
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Tin của tôi');
+      expect(tree.root.findByType(AuthScreen).props.showOwnerEntry).toBe(false);
+      await act(async () => {
+        tree.root.findByType(AuthScreen).props.onSessionTokenChange('owner');
+      });
+      expect(mine).toHaveBeenCalledWith('owner', 0);
+      expect(visibleText(tree)).toContain('Bạn chưa có tin phòng nào.');
+    } finally {
+      mine.mockRestore();
+    }
+  });
 
   describe('RF-11 saved room comparison', () => {
     const a = room('a', 'Phòng số một');
