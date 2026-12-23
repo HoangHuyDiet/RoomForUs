@@ -1,7 +1,9 @@
 package com.olhub.roomforus.service.viewing.impl;
 
+import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.request.ViewingRequestRequest;
+import com.olhub.roomforus.dto.response.PageResponse;
 import com.olhub.roomforus.dto.response.ViewingRequestResponse;
 import com.olhub.roomforus.entity.Listing;
 import com.olhub.roomforus.entity.ViewingRequest;
@@ -10,9 +12,13 @@ import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.repository.ViewingRequestRepository;
 import com.olhub.roomforus.service.viewing.ViewingRequestService;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -65,18 +71,68 @@ public class ViewingRequestServiceImpl implements ViewingRequestService {
         request.setNote(input.note());
         request.setStatus(ViewingRequest.Status.PENDING);
 
-        var saved = viewingRequests.save(request);
+        var saved = viewingRequests.saveAndFlush(request);
 
+        return response(saved, listing);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ViewingRequestResponse> findMine(UUID requesterId, Pageable pageable) {
+        log.info("(findMine) requester: {}", requesterId);
+        var page = viewingRequests.findByRequesterId(requesterId, pageable);
+        var listingIds = page.stream().map(ViewingRequest::getListingId).distinct().toList();
+        Map<UUID, Listing> listingById = listingIds.isEmpty()
+                ? Map.of()
+                : listings.findAllById(listingIds).stream()
+                        .collect(Collectors.toMap(Listing::getId, Function.identity()));
+        var items = page.stream()
+                .map(request -> response(request, listingById.get(request.getListingId())))
+                .toList();
+        return new PageResponse<>(items, page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
+    }
+
+    @Override
+    @Transactional
+    public ViewingRequestResponse cancel(UUID requesterId, UUID requestId) {
+        log.info("(cancel) requester: {}, request: {}", requesterId, requestId);
+        var request = viewingRequests.lockById(requestId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.VIEWING_REQUEST_NOT_FOUND));
+
+        if (!request.getRequesterId().equals(requesterId)) {
+            throw new BusinessException(ErrorCode.VIEWING_REQUEST_NOT_FOUND);
+        }
+
+        var listing = listings.findById(request.getListingId()).orElse(null);
+
+        if (request.getStatus() == ViewingRequest.Status.CANCELLED) {
+            return response(request, listing);
+        }
+
+        if (request.getStatus() != ViewingRequest.Status.PENDING) {
+            throw new BusinessException(ErrorCode.INVALID_STATUS_TRANSITION, MessageKeyConstant.VIEWING_INVALID_STATUS);
+        }
+
+        request.setStatus(ViewingRequest.Status.CANCELLED);
+        viewingRequests.flush();
+
+        return response(request, listing);
+    }
+
+    private ViewingRequestResponse response(ViewingRequest request, Listing listing) {
         return new ViewingRequestResponse(
-                saved.getId(),
-                saved.getListingId(),
-                saved.getRequesterId(),
-                saved.getPreferredAt(),
-                saved.getOccupantCount(),
-                saved.isHasPets(),
-                saved.getNote(),
-                saved.getStatus().name(),
-                saved.getCreatedAt()
+                request.getId(),
+                request.getListingId(),
+                request.getRequesterId(),
+                request.getPreferredAt(),
+                request.getOccupantCount(),
+                request.isHasPets(),
+                request.getNote(),
+                request.getStatus().name(),
+                request.getCreatedAt(),
+                request.getUpdatedAt(),
+                listing != null ? listing.getTitle() : null,
+                listing != null ? listing.getStatus().name() : null
         );
     }
 }

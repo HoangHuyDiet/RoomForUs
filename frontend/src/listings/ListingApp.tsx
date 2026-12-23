@@ -165,6 +165,7 @@ function ListingAppContent() {
   const [pendingDetail, setPendingDetail] = useState<ListingSummary | null>(null);
   const [detailError, setDetailError] = useState('');
   const [accountNotice, setAccountNotice] = useState('');
+  const [openSentRequestsOnAccount, setOpenSentRequestsOnAccount] = useState(false);
   const {
     token, changeSession, savedListings, savedIds, savingIds,
     savedLoading, savedError, refreshSaved, toggle, removeFromSaved,
@@ -193,6 +194,7 @@ function ListingAppContent() {
 
   const handleViewingExpired = useCallback(() => {
     pendingViewingAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     authSessionStorage.clear().catch(() => undefined);
     changeSession(null);
     setAccountNotice(SESSION_EXPIRED_NOTICE);
@@ -263,24 +265,28 @@ function ListingAppContent() {
 
   function openSearchTab() {
     pendingViewingAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('list');
   }
 
   function openAccountTab() {
     pendingViewingAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('account');
   }
 
   function openOwnerTab() {
     pendingViewingAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('owner');
   }
 
   function openSaved() {
     pendingViewingAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('saved');
     refreshSaved();
@@ -297,6 +303,17 @@ function ListingAppContent() {
     setAccountNotice('');
     setScreen('viewingRequest');
   }
+
+  function openSentRequests() {
+    pendingViewingAfterLogin.current = false;
+    setAccountNotice('');
+    setOpenSentRequestsOnAccount(true);
+    setScreen('account');
+  }
+
+  const consumeSentRequests = useCallback(() => {
+    setOpenSentRequestsOnAccount(false);
+  }, []);
 
   function backFromDetail() {
     detailRequestSequence.current += 1;
@@ -529,6 +546,7 @@ function ListingAppContent() {
           listing={selectedListing}
           onBack={() => setScreen('detail')}
           onExpired={handleViewingExpired}
+          onOpenSentRequests={openSentRequests}
           topInset={insets.top}
           bottomInset={insets.bottom}
         />
@@ -584,6 +602,8 @@ function ListingAppContent() {
               onSessionTokenChange={handleSessionTokenChange}
               externalNotice={activeAccountNotice}
               showOwnerEntry={false}
+              initialShowSentRequests={openSentRequestsOnAccount}
+              onConsumedSentRequests={consumeSentRequests}
             />
           </View>
         </>

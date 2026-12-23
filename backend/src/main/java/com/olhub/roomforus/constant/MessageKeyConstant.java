@@ -25,6 +25,10 @@ public final class MessageKeyConstant {
     public static final String VIEWING_SELF_REQUEST = "viewing.self-request";
     public static final String VIEWING_NOT_PUBLISHED = "viewing.not-published";
     public static final String VIEWING_DUPLICATE_REQUEST = "viewing.duplicate-request";
+    public static final String VIEWING_LOADED = "viewing.loaded";
+    public static final String VIEWING_CANCELLED = "viewing.cancelled";
+    public static final String VIEWING_REQUEST_NOT_FOUND = "viewing.not-found";
+    public static final String VIEWING_INVALID_STATUS = "viewing.invalid-status";
 
     private MessageKeyConstant() {
     }

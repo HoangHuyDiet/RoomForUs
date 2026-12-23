@@ -768,4 +768,42 @@ describe('public listing screens', () => {
     await press('Đăng nhập');
     expect(tree.root.findByType(AuthScreen)).toBeDefined();
   });
+
+  it('opens Yêu cầu đã gửi in Tài khoản from viewing confirmation and resets the flag after consuming', async () => {
+    const listing = room('room-sent-link', 'Phòng mở yêu cầu đã gửi');
+    storage.getToken.mockResolvedValue('session-token');
+    api.list.mockResolvedValue([listing]);
+    api.detail.mockResolvedValue(listing);
+    viewing.create.mockResolvedValueOnce({
+      id: 'req-sent-1',
+      listingId: listing.id,
+      requesterId: 'user-1',
+      preferredAt: '2027-01-10T09:00:00Z',
+      occupantCount: 1,
+      hasPets: false,
+      note: '',
+      status: 'PENDING',
+      createdAt: '2026-12-22T10:00:00Z',
+    });
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(listing.title);
+    await press('Yêu cầu xem phòng');
+    await press('Gửi yêu cầu xem');
+    expect(pressableWithText('Yêu cầu đã gửi', tree)).toBeDefined();
+
+    await press('Yêu cầu đã gửi');
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.initialShowSentRequests).toBe(true);
+    expect(pressableWithText('Tài khoản', tree)!.props.accessibilityState.selected).toBe(true);
+
+    await act(async () => {
+      auth.props.onConsumedSentRequests();
+    });
+    expect(tree.root.findByType(AuthScreen).props.initialShowSentRequests).toBe(false);
+
+    await press('Tìm phòng');
+    await press('Tài khoản');
+    expect(tree.root.findByType(AuthScreen).props.initialShowSentRequests).toBe(false);
+  });
 });

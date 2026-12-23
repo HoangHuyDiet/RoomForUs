@@ -1,4 +1,11 @@
 import { request } from '../api/client';
+import type { ListingStatus } from './api';
+
+export type ViewingRequestStatus =
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'CANCELLED';
 
 export type ViewingRequestInput = {
   preferredAt: string;
@@ -11,8 +18,19 @@ export type ViewingRequest = ViewingRequestInput & {
   id: string;
   listingId: string;
   requesterId: string;
-  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED';
+  status: ViewingRequestStatus;
   createdAt: string;
+  updatedAt?: string;
+  listingTitle?: string | null;
+  listingStatus?: ListingStatus | null;
+};
+
+export type ViewingRequestPage = {
+  items: ViewingRequest[];
+  page: number;
+  size?: number;
+  totalElements?: number;
+  totalPages: number;
 };
 
 export const viewingApi = {
@@ -24,5 +42,14 @@ export const viewingApi = {
         Authorization: 'Bearer ' + token,
       },
       body: JSON.stringify(input),
+    }),
+  mine: (token: string, page: number) =>
+    request<ViewingRequestPage>('/me/viewing-requests?page=' + page, {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  cancel: (token: string, requestId: string) =>
+    request<ViewingRequest>('/me/viewing-requests/' + requestId + '/cancel', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token },
     }),
 };
