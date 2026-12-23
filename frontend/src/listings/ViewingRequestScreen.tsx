@@ -33,6 +33,7 @@ type Props = {
   onBack: () => void;
   onExpired: () => void;
   onOpenMyRequests?: () => void;
+  onOpenSentRequests?: () => void;
   topInset?: number;
   bottomInset?: number;
 };
@@ -101,6 +102,7 @@ export default function ViewingRequestScreen({
   onBack,
   onExpired,
   onOpenMyRequests,
+  onOpenSentRequests,
   topInset = 0,
   bottomInset = 0,
 }: Props) {
@@ -213,6 +215,12 @@ export default function ViewingRequestScreen({
     }
   }
 
+  const primaryOpenAction = onOpenSentRequests
+    ? { label: 'Yêu cầu đã gửi', onPress: onOpenSentRequests }
+    : onOpenMyRequests
+      ? { label: 'Xem yêu cầu của tôi', onPress: onOpenMyRequests }
+      : null;
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -264,14 +272,14 @@ export default function ViewingRequestScreen({
                 {`Ghi chú: ${submittedRequest.note}`}
               </Text>
             ) : null}
-            {onOpenMyRequests ? (
+            {primaryOpenAction ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Xem yêu cầu của tôi"
-                onPress={onOpenMyRequests}
+                accessibilityLabel={primaryOpenAction.label}
+                onPress={primaryOpenAction.onPress}
                 style={[styles.action, styles.confirmAction]}
               >
-                <Text style={styles.actionText}>Xem yêu cầu của tôi</Text>
+                <Text style={styles.actionText}>{primaryOpenAction.label}</Text>
               </Pressable>
             ) : null}
             <Pressable
@@ -280,11 +288,11 @@ export default function ViewingRequestScreen({
               onPress={onBack}
               style={[
                 styles.action,
-                onOpenMyRequests ? styles.secondaryAction : styles.confirmAction,
+                primaryOpenAction ? styles.secondaryAction : styles.confirmAction,
               ]}
             >
               <Text
-                style={onOpenMyRequests ? styles.link : styles.actionText}
+                style={primaryOpenAction ? styles.link : styles.actionText}
               >
                 Quay lại chi tiết phòng
               </Text>

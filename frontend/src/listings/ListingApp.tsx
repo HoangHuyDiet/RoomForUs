@@ -157,6 +157,7 @@ function ListingAppContent() {
   const [draft, setDraft] = useState<ListingFilters>(EMPTY_FILTERS);
   const [searchText, setSearchText] = useState('');
   const [listings, setListings] = useState<Listing[]>([]);
+  const [needsRefresh, setNeedsRefresh] = useState(true);
   const [dataSource, setDataSource] = useState<DataSource>('loading');
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -166,6 +167,7 @@ function ListingAppContent() {
   const [pendingDetail, setPendingDetail] = useState<ListingSummary | null>(null);
   const [detailError, setDetailError] = useState('');
   const [accountNotice, setAccountNotice] = useState('');
+  const [openSentRequestsOnAccount, setOpenSentRequestsOnAccount] = useState(false);
   const {
     token, changeSession, savedListings, savedIds, savingIds,
     savedLoading, savedError, refreshSaved, toggle, removeFromSaved,
@@ -201,6 +203,7 @@ function ListingAppContent() {
   const handleViewingExpired = useCallback(() => {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     authSessionStorage.clear().catch(() => undefined);
     changeSession(null);
     setAccountNotice(SESSION_EXPIRED_NOTICE);
@@ -211,12 +214,13 @@ function ListingAppContent() {
     if (screen === 'viewingRequest' && !token) {
       pendingViewingAfterLogin.current = false;
       pendingRequestsAfterLogin.current = false;
+      setOpenSentRequestsOnAccount(false);
       setAccountNotice(SESSION_EXPIRED_NOTICE);
       setScreen('account');
     }
   }, [screen, token]);
 
-  const loadListings = useCallback(async (nextFilters: ListingFilters) => {
+  const loadListings = useCallback(async (nextFilters: ListingFilters, keepResultsOnError = false) => {
     // A retry with identical filters must still supersede the previous request.
     const request = { filters: nextFilters };
     pendingSearch.current = request;
@@ -229,6 +233,10 @@ function ListingAppContent() {
       setDataSource('api');
     } catch (error) {
       if (pendingSearch.current !== request) return;
+      if (keepResultsOnError) {
+        setErrorMessage('Chưa cập nhật được danh sách. Nhấn Tìm phòng để thử lại.');
+        return;
+      }
       const localResults = filterListings(SAMPLE_LISTINGS, nextFilters);
       setListings(localResults);
       setDataSource('sample');
@@ -244,8 +252,10 @@ function ListingAppContent() {
   }, []);
 
   useEffect(() => {
-    loadListings(EMPTY_FILTERS);
-  }, [loadListings]);
+    if (!needsRefresh || screen !== 'list') return;
+    setNeedsRefresh(false);
+    loadListings(filters, dataSource === 'api' && !pendingSearch.current);
+  }, [needsRefresh, screen, filters, dataSource, loadListings]);
 
   const currentFilters = useMemo(() => {
     const active: string[] = [];
@@ -273,13 +283,16 @@ function ListingAppContent() {
   function openSearchTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
+    if (screen === 'list') setNeedsRefresh(true);
     setScreen('list');
   }
 
   function openAccountTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('account');
   }
@@ -287,6 +300,7 @@ function ListingAppContent() {
   function openOwnerTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('owner');
   }
@@ -294,6 +308,7 @@ function ListingAppContent() {
   function openSaved() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('saved');
     refreshSaved();
@@ -302,6 +317,7 @@ function ListingAppContent() {
   function openRequestsTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('requests');
   }
@@ -309,6 +325,7 @@ function ListingAppContent() {
   function openSignInForRequests() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = true;
+    setOpenSentRequestsOnAccount(false);
     setAccountNotice('Đăng nhập để xem yêu cầu của bạn.');
     setScreen('account');
   }
@@ -318,6 +335,7 @@ function ListingAppContent() {
     if (!token) {
       pendingRequestsAfterLogin.current = false;
       pendingViewingAfterLogin.current = true;
+      setOpenSentRequestsOnAccount(false);
       setAccountNotice('Đăng nhập để gửi yêu cầu xem phòng.');
       setScreen('account');
       return;
@@ -325,6 +343,18 @@ function ListingAppContent() {
     setAccountNotice('');
     setScreen('viewingRequest');
   }
+
+  function openSentRequests() {
+    pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = false;
+    setAccountNotice('');
+    setOpenSentRequestsOnAccount(true);
+    setScreen('account');
+  }
+
+  const consumeSentRequests = useCallback(() => {
+    setOpenSentRequestsOnAccount(false);
+  }, []);
 
   function backFromDetail() {
     detailRequestSequence.current += 1;
@@ -354,6 +384,16 @@ function ListingAppContent() {
       if (requestSequence !== detailRequestSequence.current) return;
       setDetailImageIndex(0);
       setSelectedListing(detail);
+      if (dataSource === 'api') {
+        if (returnTo === 'list' && filterListings([detail], filters).length === 0) {
+          setListings(current => current.filter(item => item.id !== detail.id));
+          setNeedsRefresh(true);
+        } else {
+          setListings(current => current.map(item =>
+            item.id === detail.id ? { ...item, photoUrls: detail.photoUrls } : item,
+          ));
+        }
+      }
     } catch (error) {
       if (requestSequence !== detailRequestSequence.current) return;
       if (error instanceof ApiError && error.status === 404) {
@@ -557,7 +597,7 @@ function ListingAppContent() {
           listing={selectedListing}
           onBack={() => setScreen('detail')}
           onExpired={handleViewingExpired}
-          onOpenMyRequests={openRequestsTab}
+          onOpenSentRequests={openSentRequests}
           topInset={insets.top}
           bottomInset={insets.bottom}
         />
@@ -623,6 +663,7 @@ function ListingAppContent() {
             token={token}
             onBack={openSearchTab}
             onExpired={expireOwnerSession}
+            onPublicListingsChanged={() => setNeedsRefresh(true)}
           />
         </View>
       ) : null}
@@ -638,6 +679,8 @@ function ListingAppContent() {
               onSessionTokenChange={handleSessionTokenChange}
               externalNotice={activeAccountNotice}
               showOwnerEntry={false}
+              initialShowSentRequests={openSentRequestsOnAccount}
+              onConsumedSentRequests={consumeSentRequests}
             />
           </View>
         </>

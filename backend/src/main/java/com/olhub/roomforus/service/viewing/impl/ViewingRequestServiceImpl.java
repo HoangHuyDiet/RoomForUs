@@ -121,6 +121,13 @@ public class ViewingRequestServiceImpl implements ViewingRequestService {
 
     @Override
     @Transactional
+    public ViewingRequestResponse cancel(UUID requesterId, UUID requestId) {
+        log.info("(cancel) requester: {}, request: {}", requesterId, requestId);
+        return changeStatus(requesterId, requestId, ViewingRequestStatusRequest.Status.CANCELLED);
+    }
+
+    @Override
+    @Transactional
     public ViewingRequestResponse changeStatus(
             UUID actorId, UUID requestId, ViewingRequestStatusRequest.Status targetStatus) {
         log.info("(changeStatus) actor: {}, request: {}, status: {}", actorId, requestId, targetStatus);
@@ -131,8 +138,7 @@ public class ViewingRequestServiceImpl implements ViewingRequestService {
             if (!request.getRequesterId().equals(actorId)) {
                 throw new BusinessException(ErrorCode.VIEWING_REQUEST_NOT_FOUND);
             }
-            var listing = listings.findById(request.getListingId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
+            var listing = listings.findById(request.getListingId()).orElse(null);
             if (request.getStatus() == ViewingRequest.Status.CANCELLED) {
                 var requester = users.findById(request.getRequesterId()).orElse(null);
                 return response(request, listing, requester);

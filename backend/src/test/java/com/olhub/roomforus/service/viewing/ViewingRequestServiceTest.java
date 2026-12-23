@@ -48,7 +48,7 @@ class ViewingRequestServiceTest {
         UUID listingId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
 
-        ViewingRequest request = pendingRequest(requestId, listingId, requesterId);
+        ViewingRequest request = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.PENDING);
         Listing listing = listing(listingId, ownerId, Listing.Status.PUBLISHED, "Phòng sáng");
         User requester = user(requesterId, "Minh Anh");
 
@@ -78,7 +78,7 @@ class ViewingRequestServiceTest {
         Listing closed = listing(listingId, ownerId, Listing.Status.CLOSED, "Phòng đã đóng");
         User requester = user(requesterId, "Người tìm phòng");
 
-        ViewingRequest toReject = pendingRequest(rejectId, listingId, requesterId);
+        ViewingRequest toReject = viewingRequest(rejectId, listingId, requesterId, ViewingRequest.Status.PENDING);
         when(viewingRequests.lockById(rejectId)).thenReturn(Optional.of(toReject));
         when(listings.findById(listingId)).thenReturn(Optional.of(closed));
         when(users.findById(requesterId)).thenReturn(Optional.of(requester));
@@ -86,7 +86,7 @@ class ViewingRequestServiceTest {
         var rejected = service().changeStatus(ownerId, rejectId, ViewingRequestStatusRequest.Status.REJECTED);
         assertThat(rejected.status()).isEqualTo("REJECTED");
 
-        ViewingRequest toCancel = pendingRequest(cancelId, listingId, requesterId);
+        ViewingRequest toCancel = viewingRequest(cancelId, listingId, requesterId, ViewingRequest.Status.PENDING);
         when(viewingRequests.lockById(cancelId)).thenReturn(Optional.of(toCancel));
 
         var cancelled = service().changeStatus(requesterId, cancelId, ViewingRequestStatusRequest.Status.CANCELLED);
@@ -100,7 +100,7 @@ class ViewingRequestServiceTest {
         UUID listingId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
 
-        ViewingRequest request = pendingRequest(requestId, listingId, requesterId);
+        ViewingRequest request = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.PENDING);
         Listing closed = listing(listingId, ownerId, Listing.Status.CLOSED, "Phòng đóng");
 
         when(viewingRequests.lockById(requestId)).thenReturn(Optional.of(request));
@@ -120,7 +120,7 @@ class ViewingRequestServiceTest {
         UUID listingId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
 
-        ViewingRequest request = pendingRequest(requestId, listingId, requesterId);
+        ViewingRequest request = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.PENDING);
         Listing listing = listing(listingId, ownerId, Listing.Status.PUBLISHED, "Phòng test");
 
         when(viewingRequests.lockById(requestId)).thenReturn(Optional.of(request));
@@ -168,8 +168,7 @@ class ViewingRequestServiceTest {
         UUID listingId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
 
-        ViewingRequest cancelled = pendingRequest(requestId, listingId, requesterId);
-        cancelled.setStatus(ViewingRequest.Status.CANCELLED);
+        ViewingRequest cancelled = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.CANCELLED);
         Listing listing = listing(listingId, ownerId, Listing.Status.PUBLISHED, "Phòng test");
         User requester = user(requesterId, "Minh Anh");
 
@@ -192,8 +191,7 @@ class ViewingRequestServiceTest {
         UUID listingId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
 
-        ViewingRequest cancelled = pendingRequest(requestId, listingId, requesterId);
-        cancelled.setStatus(ViewingRequest.Status.CANCELLED);
+        ViewingRequest cancelled = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.CANCELLED);
         Listing listing = listing(listingId, ownerId, Listing.Status.PUBLISHED, "Phòng test");
 
         when(viewingRequests.lockById(requestId)).thenReturn(Optional.of(cancelled));
@@ -217,7 +215,7 @@ class ViewingRequestServiceTest {
         var pageable = PageRequest.of(0, 20);
 
         Listing listing = listing(listingId, ownerId, Listing.Status.PUBLISHED, "Phòng trung tâm");
-        ViewingRequest request = pendingRequest(requestId, listingId, requesterId);
+        ViewingRequest request = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.PENDING);
         User requester = user(requesterId, "Hoàng Nam");
 
         when(listings.findById(listingId)).thenReturn(Optional.of(listing));
@@ -244,8 +242,7 @@ class ViewingRequestServiceTest {
         var pageable = PageRequest.of(0, 20);
 
         Listing listing = listing(listingId, ownerId, Listing.Status.CLOSED, "Phòng gần trường");
-        ViewingRequest request = pendingRequest(requestId, listingId, requesterId);
-        request.setStatus(ViewingRequest.Status.ACCEPTED);
+        ViewingRequest request = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.ACCEPTED);
         User requester = user(requesterId, "Minh Anh");
 
         when(viewingRequests.findByRequesterId(requesterId, pageable)).thenReturn(new PageImpl<>(List.of(request), pageable, 1));
@@ -257,13 +254,108 @@ class ViewingRequestServiceTest {
         assertThat(page.items().getFirst().status()).isEqualTo("ACCEPTED");
         assertThat(page.items().getFirst().listingTitle()).isEqualTo("Phòng gần trường");
         assertThat(page.items().getFirst().listingStatus()).isEqualTo("CLOSED");
+        assertThat(page.items().getFirst().occupantCount()).isEqualTo(2);
+        assertThat(page.items().getFirst().note()).isEqualTo("Xem sáng");
+    }
+
+    @Test
+    void cancelLocksPendingRequestAndTransitionsToCancelled() {
+        UUID ownerId = UUID.randomUUID();
+        UUID requesterId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+
+        ViewingRequest request = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.PENDING);
+        Listing listing = listing(listingId, ownerId, Listing.Status.CLOSED, "Phòng đã đóng");
+
+        when(viewingRequests.lockById(requestId)).thenReturn(Optional.of(request));
+        when(listings.findById(listingId)).thenReturn(Optional.of(listing));
+
+        var result = service().cancel(requesterId, requestId);
+
+        assertThat(result.status()).isEqualTo("CANCELLED");
+        assertThat(result.listingTitle()).isEqualTo("Phòng đã đóng");
+        verify(viewingRequests).lockById(requestId);
+        verify(viewingRequests).flush();
+    }
+
+    @Test
+    void cancelOnAlreadyCancelledRequestIsIdempotentWithoutFlushing() {
+        UUID ownerId = UUID.randomUUID();
+        UUID requesterId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+
+        ViewingRequest cancelled = viewingRequest(requestId, listingId, requesterId, ViewingRequest.Status.CANCELLED);
+        Listing listing = listing(listingId, ownerId, Listing.Status.PUBLISHED, "Phòng sáng");
+
+        when(viewingRequests.lockById(requestId)).thenReturn(Optional.of(cancelled));
+        when(listings.findById(listingId)).thenReturn(Optional.of(listing));
+
+        var result = service().cancel(requesterId, requestId);
+
+        assertThat(result.status()).isEqualTo("CANCELLED");
+        assertThat(result.listingTitle()).isEqualTo("Phòng sáng");
+        verify(viewingRequests, never()).flush();
+    }
+
+    @Test
+    void cancelRejectsNonPendingStatesWithConflict() {
+        UUID requesterId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        UUID acceptedId = UUID.randomUUID();
+        UUID rejectedId = UUID.randomUUID();
+
+        ViewingRequest accepted = viewingRequest(acceptedId, listingId, requesterId, ViewingRequest.Status.ACCEPTED);
+        ViewingRequest rejected = viewingRequest(rejectedId, listingId, requesterId, ViewingRequest.Status.REJECTED);
+
+        when(viewingRequests.lockById(acceptedId)).thenReturn(Optional.of(accepted));
+        when(viewingRequests.lockById(rejectedId)).thenReturn(Optional.of(rejected));
+        when(listings.findById(listingId)).thenReturn(Optional.empty());
+
+        for (UUID id : List.of(acceptedId, rejectedId)) {
+            assertThatThrownBy(() -> service().cancel(requesterId, id))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> {
+                        var business = (BusinessException) ex;
+                        assertThat(business.getErrorCode()).isEqualTo(ErrorCode.INVALID_STATUS_TRANSITION);
+                        assertThat(business.getMessageKey()).isEqualTo(MessageKeyConstant.VIEWING_INVALID_STATUS);
+                    });
+        }
+        verify(viewingRequests, never()).flush();
+    }
+
+    @Test
+    void cancelReturnsNotFoundForMissingOrOtherUsersRequest() {
+        UUID requesterId = UUID.randomUUID();
+        UUID otherUserId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        UUID existingId = UUID.randomUUID();
+        UUID missingId = UUID.randomUUID();
+
+        ViewingRequest request = viewingRequest(existingId, listingId, requesterId, ViewingRequest.Status.PENDING);
+        when(viewingRequests.lockById(existingId)).thenReturn(Optional.of(request));
+        when(viewingRequests.lockById(missingId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service().cancel(otherUserId, existingId))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VIEWING_REQUEST_NOT_FOUND);
+
+        assertThatThrownBy(() -> service().cancel(requesterId, missingId))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.VIEWING_REQUEST_NOT_FOUND);
+
+        verify(viewingRequests, never()).flush();
     }
 
     private ViewingRequestService service() {
         return new ViewingRequestServiceImpl(viewingRequests, listings, users);
     }
 
-    private ViewingRequest pendingRequest(UUID id, UUID listingId, UUID requesterId) {
+    private ViewingRequest viewingRequest(
+            UUID id, UUID listingId, UUID requesterId, ViewingRequest.Status status) {
         ViewingRequest request = new ViewingRequest();
         ReflectionTestUtils.setField(request, "id", id);
         request.setListingId(listingId);
@@ -272,7 +364,7 @@ class ViewingRequestServiceTest {
         request.setOccupantCount(2);
         request.setHasPets(false);
         request.setNote("Xem sáng");
-        request.setStatus(ViewingRequest.Status.PENDING);
+        request.setStatus(status);
         return request;
     }
 

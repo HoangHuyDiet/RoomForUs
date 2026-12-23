@@ -14,5 +14,7 @@ public interface ViewingRequestService {
 
     PageResponse<ViewingRequestResponse> findForListing(UUID ownerId, UUID listingId, Pageable pageable);
 
+    ViewingRequestResponse cancel(UUID requesterId, UUID requestId);
+
     ViewingRequestResponse changeStatus(UUID actorId, UUID requestId, ViewingRequestStatusRequest.Status status);
 }

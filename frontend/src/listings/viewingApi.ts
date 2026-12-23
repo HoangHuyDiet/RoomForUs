@@ -6,7 +6,6 @@ export type ViewingRequestStatus =
   | 'ACCEPTED'
   | 'REJECTED'
   | 'CANCELLED';
-
 export type ViewingRequestActionStatus = Exclude<
   ViewingRequestStatus,
   'PENDING'
@@ -60,6 +59,11 @@ export const viewingApi = {
         headers: { Authorization: 'Bearer ' + token },
       },
     ),
+  cancel: (token: string, requestId: string) =>
+    request<ViewingRequest>('/me/viewing-requests/' + requestId + '/cancel', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token },
+    }),
   updateStatus: (
     token: string,
     requestId: string,

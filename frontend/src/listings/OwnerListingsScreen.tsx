@@ -21,7 +21,12 @@ import { listingApi, listingImageSource } from './api';
 import type { Listing, ListingInput, ListingStatus } from './api';
 import ReceivedViewingRequestsScreen from './ReceivedViewingRequestsScreen';
 
-type Props = { token: string; onBack: () => void; onExpired: () => void };
+type Props = {
+  token: string;
+  onBack: () => void;
+  onExpired: () => void;
+  onPublicListingsChanged?: () => void;
+};
 type Form = Omit<
   ListingInput,
   'monthlyRent' | 'areaM2' | 'maxOccupants' | 'photos'
@@ -147,6 +152,7 @@ export default function OwnerListingsScreen({
   token,
   onBack,
   onExpired,
+  onPublicListingsChanged,
 }: Props) {
   const [items, setItems] = useState<Listing[]>([]);
   const [nextPage, setNextPage] = useState<number | null>(null);
@@ -281,7 +287,8 @@ export default function OwnerListingsScreen({
     run(async () => {
       const input = listingInput(editor.form);
       if (editor.id) {
-        await listingApi.update(token, editor.id, input);
+        const updated = await listingApi.update(token, editor.id, input);
+        if (updated.status === 'PUBLISHED') onPublicListingsChanged?.();
       } else {
         const created = await listingApi.create(token, input);
         setItems(current => [
@@ -361,6 +368,7 @@ export default function OwnerListingsScreen({
     const change = () =>
       run(async () => {
         const updated = await listingApi.status(token, listing.id, status);
+        onPublicListingsChanged?.();
         setItems(previous =>
           previous.map(item => (item.id === updated.id ? updated : item)),
         );

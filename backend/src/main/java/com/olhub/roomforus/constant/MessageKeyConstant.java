@@ -27,6 +27,7 @@ public final class MessageKeyConstant {
     public static final String VIEWING_DUPLICATE_REQUEST = "viewing.duplicate-request";
     public static final String VIEWING_LOADED = "viewing.loaded";
     public static final String VIEWING_STATUS_UPDATED = "viewing.status-updated";
+    public static final String VIEWING_CANCELLED = "viewing.cancelled";
     public static final String VIEWING_REQUEST_NOT_FOUND = "viewing.not-found";
     public static final String VIEWING_FORBIDDEN_LIST = "viewing.forbidden-list";
     public static final String VIEWING_FORBIDDEN_OWNER_ACTION = "viewing.forbidden-owner-action";

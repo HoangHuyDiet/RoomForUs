@@ -3,6 +3,7 @@ import { Alert, Image, Switch, Text, TextInput } from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import { launchImageLibrary } from 'react-native-image-picker';
 import AuthScreen from '../src/auth/AuthScreen';
+import OwnerListingsScreen from '../src/listings/OwnerListingsScreen';
 import { authSessionStorage } from '../src/auth/sessionStorage';
 import ViewingRequestScreen from '../src/listings/ViewingRequestScreen';
 
@@ -200,6 +201,46 @@ test('keeps sign-in visible and displays an invalid credentials response', async
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(texts()).toContain('Email hoặc mật khẩu chưa đúng.');
   expect(button('Đăng nhập')).toBeDefined();
+});
+
+test('notifies public search only after saving the new photo of a published listing', async () => {
+  const onChange = jest.fn();
+  const listing = {
+    id: 'studio', title: 'Studio gần đại học', description: 'Có ban công',
+    provinceCity: 'Hà Nội', wardCommune: 'Hà Đông', streetAddress: '22 Trần Phú',
+    monthlyRent: 3500000, areaM2: 30, maxOccupants: 3, furnished: true,
+    petsAllowed: true, status: 'PUBLISHED', photos: [],
+  };
+  const imageUrl = 'http://127.0.0.1:8080/api/v1/listing-images/12345678-1234-4234-8234-123456789abc';
+  const updated = { ...listing, photos: [{ imageUrl, sortOrder: 0 }] };
+  jest.mocked(launchImageLibrary).mockResolvedValueOnce({
+    assets: [{ uri: 'file:///studio.png', type: 'image/png', fileName: 'studio.png' }],
+  });
+  fetchMock
+    .mockResolvedValueOnce(response({ items: [listing], page: 0, totalPages: 1 }))
+    .mockResolvedValueOnce(response({ imageUrl }, '', 201))
+    .mockResolvedValueOnce(response(null, 'Lưu thất bại', 500))
+    .mockResolvedValueOnce(response(updated))
+    .mockResolvedValueOnce(response({ items: [updated], page: 0, totalPages: 1 }));
+
+  await ReactTestRenderer.act(async () => {
+    view.update(
+      <OwnerListingsScreen
+        token="owner"
+        onBack={jest.fn()}
+        onExpired={jest.fn()}
+        onPublicListingsChanged={onChange}
+      />,
+    );
+  });
+  await ReactTestRenderer.act(() => button('Sửa tin').props.onPress());
+  await ReactTestRenderer.act(async () => button('Chọn ảnh từ bộ sưu tập').props.onPress());
+  expect(onChange).not.toHaveBeenCalled();
+  await ReactTestRenderer.act(async () => button('Lưu thay đổi').props.onPress());
+  expect(onChange).not.toHaveBeenCalled();
+  await ReactTestRenderer.act(async () => button('Lưu thay đổi').props.onPress());
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(view.root.findByType(Image).props.source.uri).toBe(imageUrl);
 });
 
 const sourceListing = {
@@ -459,6 +500,7 @@ async function renderViewingForm(
     onBack?: jest.Mock;
     onExpired?: jest.Mock;
     onOpenMyRequests?: jest.Mock;
+    onOpenSentRequests?: jest.Mock;
   } = {},
 ) {
   const onBack = callbacks.onBack ?? jest.fn();
@@ -472,6 +514,7 @@ async function renderViewingForm(
         onBack={onBack}
         onExpired={onExpired}
         onOpenMyRequests={callbacks.onOpenMyRequests}
+        onOpenSentRequests={callbacks.onOpenSentRequests}
       />,
     );
   });
@@ -676,6 +719,171 @@ test('displays backend rejection reasons for closed listing, changed pet policy,
   }
 });
 
+test('opens Yêu cầu đã gửi from Tài khoản, supports retry, views details, and cancels PENDING request', async () => {
+  let confirmCancel: (() => void) | undefined;
+  const alertSpy = jest
+    .spyOn(Alert, 'alert')
+    .mockImplementation((_title, _message, buttons) => {
+      const handler = buttons?.[1]?.onPress;
+      confirmCancel = handler ? () => handler() : undefined;
+    });
+  const pendingReq = {
+    id: 'req-1',
+    listingId: 'listing-1',
+    listingTitle: 'Studio ban công rộng',
+    listingStatus: 'PUBLISHED',
+    requesterId: user.id,
+    preferredAt: '2027-01-15T09:30:00Z',
+    occupantCount: 2,
+    hasPets: true,
+    note: 'Xem buổi sáng',
+    status: 'PENDING',
+    createdAt: '2026-12-22T10:00:00Z',
+    updatedAt: '2026-12-22T10:00:00Z',
+  };
+  let resolveCancel!: (value: unknown) => void;
+  const pendingCancel = new Promise(resolve => {
+    resolveCancel = resolve;
+  });
+
+  fetchMock
+    .mockResolvedValueOnce(response({ accessToken: 'tenant-token' }))
+    .mockResolvedValueOnce(response(user))
+    .mockRejectedValueOnce(new Error('Không kết nối được máy chủ.'))
+    .mockResolvedValueOnce(
+      response({ items: [pendingReq], page: 0, totalPages: 1 }),
+    )
+    .mockReturnValueOnce(pendingCancel);
+
+  try {
+    await ReactTestRenderer.act(() => {
+      field('Email').props.onChangeText('anna@example.test');
+      field('Mật khẩu').props.onChangeText('test-password');
+    });
+    await ReactTestRenderer.act(async () => button('Đăng nhập').props.onPress());
+    await ReactTestRenderer.act(async () =>
+      button('Yêu cầu đã gửi').props.onPress(),
+    );
+
+    expect(texts()).toContain('Không kết nối được máy chủ. Vui lòng thử lại.');
+    await ReactTestRenderer.act(async () => button('Thử lại').props.onPress());
+
+    expect(texts()).toContain('Studio ban công rộng');
+    expect(texts()).toContain('Đang chờ');
+
+    await ReactTestRenderer.act(() =>
+      button('Xem chi tiết yêu cầu Studio ban công rộng').props.onPress(),
+    );
+    expect(texts()).toContain('Chi tiết yêu cầu');
+    expect(texts()).toContain('2 người');
+    expect(texts()).toContain('Có');
+    expect(texts()).toContain('Xem buổi sáng');
+
+    ReactTestRenderer.act(() => button('Hủy yêu cầu').props.onPress());
+    expect(confirmCancel).toBeDefined();
+
+    ReactTestRenderer.act(() => {
+      confirmCancel?.();
+    });
+    expect(button('Hủy yêu cầu').props.disabled).toBe(true);
+
+    await ReactTestRenderer.act(async () => {
+      resolveCancel(response({ ...pendingReq, status: 'CANCELLED' }));
+      await pendingCancel;
+    });
+
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/api\/v1\/me\/viewing-requests\/req-1\/cancel$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer tenant-token',
+        }),
+      }),
+    );
+    expect(texts()).toContain('Đã hủy');
+    expect(button('Hủy yêu cầu')).toBeUndefined();
+
+    await ReactTestRenderer.act(() =>
+      button('Quay lại danh sách yêu cầu').props.onPress(),
+    );
+    expect(texts()).toContain('Studio ban công rộng');
+    expect(texts()).toContain('Đã hủy');
+  } finally {
+    alertSpy.mockRestore();
+  }
+});
+
+test('keeps status on network cancel error for retry and reloads latest status on 409 conflict', async () => {
+  const alertSpy = jest
+    .spyOn(Alert, 'alert')
+    .mockImplementation((_title, _message, buttons) => {
+      buttons?.[1]?.onPress?.();
+    });
+  const pendingReq = {
+    id: 'req-conflict',
+    listingId: 'listing-2',
+    listingTitle: 'Phòng gần trường',
+    listingStatus: 'PUBLISHED',
+    requesterId: user.id,
+    preferredAt: '2027-01-20T14:00:00Z',
+    occupantCount: 1,
+    hasPets: false,
+    note: '',
+    status: 'PENDING',
+    createdAt: '2026-12-22T10:00:00Z',
+    updatedAt: '2026-12-22T10:00:00Z',
+  };
+
+  fetchMock
+    .mockResolvedValueOnce(response({ accessToken: 'tenant-token' }))
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(
+      response({ items: [pendingReq], page: 0, totalPages: 1 }),
+    )
+    .mockRejectedValueOnce(new Error('Mất kết nối mạng.'))
+    .mockResolvedValueOnce(
+      response(null, 'Chỉ có thể hủy yêu cầu đang chờ.', 409),
+    )
+    .mockResolvedValueOnce(
+      response({
+        items: [{ ...pendingReq, status: 'ACCEPTED' }],
+        page: 0,
+        totalPages: 1,
+      }),
+    );
+
+  try {
+    await ReactTestRenderer.act(() => {
+      field('Email').props.onChangeText('anna@example.test');
+      field('Mật khẩu').props.onChangeText('test-password');
+    });
+    await ReactTestRenderer.act(async () => button('Đăng nhập').props.onPress());
+    await ReactTestRenderer.act(async () =>
+      button('Yêu cầu đã gửi').props.onPress(),
+    );
+    await ReactTestRenderer.act(() =>
+      button('Xem chi tiết yêu cầu Phòng gần trường').props.onPress(),
+    );
+
+    await ReactTestRenderer.act(async () =>
+      button('Hủy yêu cầu').props.onPress(),
+    );
+    expect(texts()).toContain('Không kết nối được máy chủ. Vui lòng thử lại.');
+    expect(texts()).toContain('Đang chờ');
+    expect(button('Hủy yêu cầu')).toBeDefined();
+
+    await ReactTestRenderer.act(async () =>
+      button('Hủy yêu cầu').props.onPress(),
+    );
+    expect(texts()).toContain('Chỉ có thể hủy yêu cầu đang chờ.');
+    expect(texts()).toContain('Đã chấp nhận');
+    expect(button('Hủy yêu cầu')).toBeUndefined();
+  } finally {
+    alertSpy.mockRestore();
+  }
+});
+
 test('shows Xem yêu cầu của tôi on viewing confirmation when onOpenMyRequests is provided', async () => {
   const listing = {
     id: 'listing-confirm-link',
@@ -724,6 +932,145 @@ test('shows Xem yêu cầu của tôi on viewing confirmation when onOpenMyReque
     expect(onOpenMyRequests).toHaveBeenCalledTimes(1);
   } finally {
     await ReactTestRenderer.act(() => formView.unmount());
+  }
+});
+
+test('shows Yêu cầu đã gửi button on viewing confirmation when onOpenSentRequests is provided', async () => {
+  const listing = {
+    id: 'listing-confirm-sent',
+    title: 'Phòng có nút yêu cầu đã gửi',
+    provinceCity: 'Hà Nội',
+    wardCommune: 'Đống Đa',
+    maxOccupants: 2,
+    petsAllowed: true,
+  };
+  const future = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000);
+  const date = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}`;
+  const time = `${String(future.getHours()).padStart(2, '0')}:${String(future.getMinutes()).padStart(2, '0')}`;
+  const onOpenSentRequests = jest.fn();
+  fetchMock.mockResolvedValueOnce(
+    response(
+      {
+        id: 'request-confirm-sent',
+        listingId: listing.id,
+        requesterId: user.id,
+        preferredAt: future.toISOString(),
+        occupantCount: 1,
+        hasPets: false,
+        note: '',
+        status: 'PENDING',
+        createdAt: future.toISOString(),
+      },
+      '',
+      201,
+    ),
+  );
+
+  const { formView, input, pressable } = await renderViewingForm(listing, {
+    onOpenSentRequests,
+  });
+  try {
+    await ReactTestRenderer.act(() => {
+      input('Ngày xem')!.props.onChangeText(date);
+      input('Giờ xem')!.props.onChangeText(time);
+    });
+    await ReactTestRenderer.act(async () =>
+      pressable('Gửi yêu cầu xem')!.props.onPress(),
+    );
+    await ReactTestRenderer.act(() =>
+      pressable('Yêu cầu đã gửi')!.props.onPress(),
+    );
+    expect(onOpenSentRequests).toHaveBeenCalledTimes(1);
+  } finally {
+    await ReactTestRenderer.act(() => formView.unmount());
+  }
+});
+
+test('retries the failed next page on Xem thêm and keeps a page-2 item open on detail after a 409 cancel reload', async () => {
+  const alertSpy = jest
+    .spyOn(Alert, 'alert')
+    .mockImplementation((_title, _message, buttons) => {
+      buttons?.[1]?.onPress?.();
+    });
+  const reqPage0 = {
+    id: 'req-page-0',
+    listingId: 'listing-p0',
+    listingTitle: 'Phòng trang một',
+    listingStatus: 'PUBLISHED',
+    requesterId: user.id,
+    preferredAt: '2027-01-15T09:00:00Z',
+    occupantCount: 1,
+    hasPets: false,
+    note: '',
+    status: 'PENDING',
+    createdAt: '2026-12-22T10:00:00Z',
+    updatedAt: '2026-12-22T10:00:00Z',
+  };
+  const reqPage1 = {
+    ...reqPage0,
+    id: 'req-page-1',
+    listingId: 'listing-p1',
+    listingTitle: 'Phòng trang hai',
+  };
+
+  fetchMock
+    .mockResolvedValueOnce(response({ accessToken: 'tenant-token' }))
+    .mockResolvedValueOnce(response(user))
+    .mockResolvedValueOnce(
+      response({ items: [reqPage0], page: 0, totalPages: 2 }),
+    )
+    .mockRejectedValueOnce(new Error('Offline on page 1'))
+    .mockResolvedValueOnce(
+      response({ items: [reqPage1], page: 1, totalPages: 2 }),
+    )
+    .mockResolvedValueOnce(
+      response(null, 'Chỉ có thể hủy yêu cầu đang chờ.', 409),
+    )
+    .mockResolvedValueOnce(
+      response({ items: [reqPage0], page: 0, totalPages: 2 }),
+    )
+    .mockResolvedValueOnce(
+      response({
+        items: [{ ...reqPage1, status: 'ACCEPTED' }],
+        page: 1,
+        totalPages: 2,
+      }),
+    );
+
+  try {
+    await ReactTestRenderer.act(() => {
+      field('Email').props.onChangeText('anna@example.test');
+      field('Mật khẩu').props.onChangeText('test-password');
+    });
+    await ReactTestRenderer.act(async () => button('Đăng nhập').props.onPress());
+    await ReactTestRenderer.act(async () =>
+      button('Yêu cầu đã gửi').props.onPress(),
+    );
+
+    await ReactTestRenderer.act(async () => button('Xem thêm').props.onPress());
+    expect(texts()).toContain('Không kết nối được máy chủ. Vui lòng thử lại.');
+
+    await ReactTestRenderer.act(async () => button('Thử lại').props.onPress());
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\/api\/v1\/me\/viewing-requests\?page=1$/),
+      expect.anything(),
+    );
+    expect(texts()).toContain('Phòng trang hai');
+
+    await ReactTestRenderer.act(() =>
+      button('Xem chi tiết yêu cầu Phòng trang hai').props.onPress(),
+    );
+    await ReactTestRenderer.act(async () =>
+      button('Hủy yêu cầu').props.onPress(),
+    );
+
+    expect(texts()).toContain('Chi tiết yêu cầu');
+    expect(texts()).toContain('Phòng trang hai');
+    expect(texts()).toContain('Chỉ có thể hủy yêu cầu đang chờ.');
+    expect(texts()).toContain('Đã chấp nhận');
+    expect(button('Hủy yêu cầu')).toBeUndefined();
+  } finally {
+    alertSpy.mockRestore();
   }
 });
 

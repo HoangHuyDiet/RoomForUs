@@ -71,6 +71,15 @@ public class ViewingRequestController {
         return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.VIEWING_LOADED, locale), data);
     }
 
+    @PatchMapping("/me/viewing-requests/{id}/cancel")
+    public ResponseGeneral<ViewingRequestResponse> cancel(
+            @PathVariable UUID id,
+            Locale locale) {
+        log.info("(cancel) request: {}", id);
+        var data = viewingRequests.cancel(currentUser(), id);
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.VIEWING_CANCELLED, locale), data);
+    }
+
     @PatchMapping("/viewing-requests/{requestId}/status")
     public ResponseGeneral<ViewingRequestResponse> changeStatus(
             @PathVariable UUID requestId,
