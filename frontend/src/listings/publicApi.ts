@@ -13,6 +13,8 @@ type PublicListingResponse = {
   provinceCity: string;
   wardCommune: string;
   streetAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
@@ -33,6 +35,8 @@ function toListing(value: PublicListingResponse): Listing {
     provinceCity: value.provinceCity,
     wardCommune: value.wardCommune,
     streetAddress: value.streetAddress,
+    latitude: value.latitude,
+    longitude: value.longitude,
     monthlyRent: value.monthlyRent,
     areaM2: value.areaM2,
     maxOccupants: value.maxOccupants,
@@ -48,9 +52,12 @@ function toListing(value: PublicListingResponse): Listing {
 
 function queryString(filters: ListingFilters) {
   const query: string[] = [];
+  const keyword = filters.q.trim();
   const area = filters.area.trim();
   const minimum = parsePrice(filters.minPrice);
   const maximum = parsePrice(filters.maxPrice);
+  if (keyword) query.push(`q=${encodeURIComponent(keyword)}`);
+  if (filters.roommateOnly) query.push('roommateOnly=true');
   if (area) query.push(`area=${encodeURIComponent(area)}`);
   if (minimum !== undefined) query.push(`minPrice=${minimum}`);
   if (maximum !== undefined) query.push(`maxPrice=${maximum}`);

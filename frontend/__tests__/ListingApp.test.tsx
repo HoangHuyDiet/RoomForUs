@@ -1,5 +1,7 @@
 import React from 'react';
-import { Image, Text, TextInput } from 'react-native';
+import { Image, PermissionsAndroid, Platform, Text, TextInput } from 'react-native';
+import { LocationManager, type GeolocationPosition } from '@maplibre/maplibre-react-native';
+import { RoomMap } from '../src/listings/RoomMap';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { ApiError } from '../src/api/client';
@@ -35,6 +37,7 @@ jest.mock('react-native-safe-area-context', () => {
   const { View: NativeView } = require('react-native');
   return {
     SafeAreaProvider: ({ children }: { children: React.ReactNode }) => <NativeView>{children}</NativeView>,
+    SafeAreaView: NativeView,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   };
 });
@@ -149,6 +152,124 @@ describe('public listing screens', () => {
     } finally {
       mine.mockRestore();
     }
+  });
+
+  describe('map and nearby rooms on Android', () => {
+    const a = { ...room('a', 'Ban công'), latitude: 21, longitude: 105 };
+    const b = { ...room('b', 'Cửa sổ'), latitude: 21.02, longitude: 105 };
+    const missing = room('c', 'Chưa ghim');
+    const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+    const coarse = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
+    type Grants = Awaited<ReturnType<typeof PermissionsAndroid.requestMultiple>>;
+    const grants = (precise: boolean, approx: boolean) => ({
+      [fine]: precise ? 'granted' : 'denied',
+      [coarse]: approx ? 'granted' : 'denied',
+    } as Grants);
+
+    beforeEach(async () => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue(grants(true, true));
+      jest.mocked(LocationManager.addListener).mockClear();
+      jest.mocked(LocationManager.removeListener).mockClear();
+      api.list.mockResolvedValue([a, b, missing]);
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('maps only coordinates from the filtered list and opens the selected ID without GPS', async () => {
+      expect(visibleText(tree)).toContain('Chưa ghim');
+      api.list.mockResolvedValue([b, missing]);
+      await press('Cho nuôi thú cưng');
+      await press('Bản đồ (1)');
+      const map = tree.root.findByType(RoomMap);
+      expect(map.props.pins).toEqual([b]);
+      expect(map.props.missing).toBe(1);
+      expect(PermissionsAndroid.requestMultiple).not.toHaveBeenCalled();
+      expect(LocationManager.addListener).not.toHaveBeenCalled();
+      api.detail.mockResolvedValue(b);
+      await act(async () => { await map.props.onOpen(map.props.pins[0]); });
+      expect(api.detail).toHaveBeenCalledWith('b');
+      expect(visibleText(tree)).toContain('Cửa sổ');
+      await press('‹  Quay lại danh sách');
+      expect(tree.root.findByType(RoomMap).props.pins).toEqual([b]);
+    });
+
+    it('keeps price and area results after permission denial', async () => {
+      jest.mocked(PermissionsAndroid.requestMultiple).mockResolvedValue(grants(false, false));
+      await press('Tối đa 3 triệu');
+      await press('Quanh đây');
+      expect(visibleText(tree)).toContain('Chưa có quyền vị trí');
+      expect(visibleText(tree)).toContain('Chưa ghim');
+      expect(LocationManager.addListener).not.toHaveBeenCalled();
+      const input = tree.root.findByType(TextInput);
+      act(() => input.props.onChangeText('Linh Trung'));
+      await act(async () => { input.props.onSubmitEditing(); });
+      expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'Linh Trung', maxPrice: '3000000' }));
+      expect(PermissionsAndroid.requestMultiple).toHaveBeenCalledTimes(1);
+    });
+
+    it('accepts approximate fixes, applies the radius locally and restores missing rooms', async () => {
+      jest.mocked(PermissionsAndroid.requestMultiple).mockResolvedValue(grants(false, true));
+      await press('Quanh đây');
+      const fix = jest.mocked(LocationManager.addListener).mock.calls[0][0];
+      act(() => fix({ coords: a, timestamp: Date.now() } as unknown as GeolocationPosition));
+      expect(LocationManager.removeListener).toHaveBeenCalledWith(fix);
+      expect(visibleText(tree)).toContain('Vị trí gần đúng');
+      expect(visibleText(tree)).not.toContain('Chưa ghim');
+      expect(visibleText(tree)).toContain('Cửa sổ');
+      await press('1 km');
+      expect(visibleText(tree)).toContain('Ban công');
+      expect(visibleText(tree)).not.toContain('Cửa sổ');
+      await press('Tắt Quanh đây');
+      expect(visibleText(tree)).toContain('Chưa ghim');
+      expect(api.list).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps search, shared-room and price filters when switching between GPS and map', async () => {
+      const hit = { ...a, monthlyRent: 2800000, roommateWanted: true, availableSpots: 2 };
+      api.list.mockResolvedValue([hit]);
+      act(() => tree.root.findByType(TextInput).props.onChangeText('Ban công'));
+      await press('Ở ghép');
+      await press('Tối đa 3 triệu');
+      await press('Quanh đây');
+      const fix = jest.mocked(LocationManager.addListener).mock.calls[0][0];
+      act(() => fix({ coords: a, timestamp: Date.now() } as unknown as GeolocationPosition));
+      await press('Bản đồ (1)');
+      expect(tree.root.findByType(RoomMap).props.pins).toEqual([hit]);
+      act(() => tree.root.findByType(RoomMap).props.onClose());
+      await press('Tắt Quanh đây');
+      expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+        q: 'Ban công', roommateOnly: true, maxPrice: '3000000',
+      }));
+      expect(tree.root.findByType(TextInput).props.value).toBe('Ban công');
+      expect(visibleText(tree)).toContain('Ở ghép · Còn 2 chỗ');
+    });
+
+    it('ignores a cached fix and stops GPS if location is turned off', async () => {
+      const timers = jest.spyOn(globalThis, 'setTimeout');
+      await press('Quanh đây');
+      const fix = jest.mocked(LocationManager.addListener).mock.calls[0][0];
+      act(() => {
+        fix({ coords: a, timestamp: Date.now() - 100000 } as unknown as GeolocationPosition);
+        const timeout = timers.mock.calls.find(([, delay]) => delay === 15000);
+        if (!timeout) throw new Error('Missing location timeout');
+        timeout[0]();
+      });
+      expect(LocationManager.removeListener).toHaveBeenCalledWith(fix);
+      expect(visibleText(tree)).toContain('Hãy bật định vị');
+      expect(visibleText(tree)).toContain('Chưa ghim');
+    });
+
+    it('ignores delayed permission after leaving search', async () => {
+      const result = deferred<Grants>();
+      jest.mocked(PermissionsAndroid.requestMultiple).mockReturnValueOnce(result.promise);
+      await press('Quanh đây');
+      await press('Tài khoản');
+      await act(async () => result.resolve(grants(true, true)));
+      expect(LocationManager.addListener).not.toHaveBeenCalled();
+    });
   });
 
   describe('RF-11 saved room comparison', () => {
@@ -655,6 +776,65 @@ describe('public listing screens', () => {
     expect(pressableWithText('Áp dụng bộ lọc', tree)!.props.disabled).toBe(false);
     await press('Áp dụng bộ lọc');
     expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the keyword and filters on a title-only match after opening details', async () => {
+    const shared = { ...room('shared', 'Studio yên tĩnh'), monthlyRent: 2800000,
+      maxOccupants: 4, roommateWanted: true, availableSpots: 1, petsAllowed: true };
+    api.list.mockResolvedValue([shared]);
+    api.detail.mockResolvedValue(shared);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Tối đa 3 triệu');
+    await press('Ở ghép');
+    const search = tree.root.findByType(TextInput);
+    act(() => search.props.onChangeText('  Studio  '));
+    await act(async () => search.props.onSubmitEditing());
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      q: 'Studio', area: '', roommateOnly: true, maxPrice: '3000000',
+    }));
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Mở bộ lọc' }).props.onPress());
+    const area = tree.root.findAllByType(TextInput).find(n => n.props.accessibilityLabel === 'Khu vực tìm phòng')!;
+    act(() => area.props.onChangeText('Linh Trung'));
+    await press('1 người');
+    await press('Cho phép nuôi');
+    await press('Áp dụng bộ lọc');
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      q: 'Studio', area: 'Linh Trung', roommateOnly: true, occupants: 1, petsAllowed: true, maxPrice: '3000000',
+    }));
+    expect(visibleText(tree)).toContain('Ở ghép · Còn 1 chỗ');
+    await press(shared.title);
+    expect(visibleText(tree)).toContain('Ở ghép · Còn 1 chỗ');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain(shared.title);
+    expect(tree.root.findByType(TextInput).props.value).toBe('Studio');
+    await press('Tất cả');
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ q: '', area: '', roommateOnly: false }));
+  });
+
+  it('removes a room if its last vacancy is taken while opening the detail', async () => {
+    const shared = { ...room('last-slot', 'Phòng ở ghép'), maxOccupants: 4,
+      roommateWanted: true, availableSpots: 1 };
+    api.list.mockResolvedValue([shared]);
+    api.detail.mockResolvedValue({ ...shared, availableSpots: 0 });
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Ở ghép');
+    api.list.mockResolvedValue([]);
+    await press(shared.title);
+    expect(visibleText(tree)).toContain('Ở ghép · Hết chỗ');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain('Chưa có phòng phù hợp');
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ roommateOnly: true }));
+  });
+
+  it('excludes a four-person sample with one vacancy for two roommates', async () => {
+    api.list.mockRejectedValue(new Error('Offline'));
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Mở bộ lọc' }).props.onPress());
+    await press('Chỉ tin ở ghép');
+    await press('2 người');
+    await press('Áp dụng bộ lọc');
+    expect(visibleText(tree)).toContain('Ở ghép · Còn 2 chỗ');
+    expect(visibleText(tree)).not.toContain('Ở ghép · Còn 1 chỗ');
   });
 
   it('keeps the account tab selected when a quick filter finishes loading', async () => {

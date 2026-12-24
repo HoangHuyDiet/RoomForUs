@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -16,6 +17,9 @@ import { ListingFeedback } from '../feedback/ListingFeedback';
 import { authSessionStorage } from '../auth/sessionStorage';
 import OwnerListingsScreen from './OwnerListingsScreen';
 import { useSavedListings } from './useSavedListings';
+import { RoomMap } from './RoomMap';
+import { located, withinRadius, type Pin } from './location';
+import { useNearby } from './useNearby';
 import { ActionButton, colors, RoomImage } from './ListingControls';
 import SavedComparison from './SavedComparison';
 import { SimilarListings } from './SimilarListings';
@@ -43,6 +47,12 @@ function money(value: number) {
     return `${Number.isInteger(millions) ? millions.toFixed(0) : millions.toFixed(1).replace('.', ',')} triệu`;
   }
   return `${value.toLocaleString('vi-VN')} đ`;
+}
+
+function availabilityLabel(listing: ListingSummary) {
+  if (!listing.roommateWanted) return 'Còn phòng';
+  if (listing.availableSpots == null) return 'Ở ghép';
+  return listing.availableSpots > 0 ? `Ở ghép · Còn ${listing.availableSpots} chỗ` : 'Ở ghép · Hết chỗ';
 }
 
 function RoomCard({
@@ -81,7 +91,7 @@ function RoomCard({
             )}
           </Pressable>
         ) : null}
-        <View style={styles.photoBadge}><Text style={styles.photoBadgeText}>Còn phòng</Text></View>
+        <View style={styles.photoBadge}><Text style={styles.photoBadgeText}>{availabilityLabel(listing)}</Text></View>
       </View>
       <View style={styles.cardBody}>
         <View style={styles.priceRow}>
@@ -157,7 +167,12 @@ function ListingAppContent() {
   const [filters, setFilters] = useState<ListingFilters>(EMPTY_FILTERS);
   const [draft, setDraft] = useState<ListingFilters>(EMPTY_FILTERS);
   const [searchText, setSearchText] = useState('');
-  const [listings, setListings] = useState<Listing[]>([]);
+  const [allListings, setListings] = useState<Listing[]>([]);
+  const [mapOpen, setMapOpen] = useState(false);
+  const nearby = useNearby(screen === 'list' && !mapOpen);
+  const listings = useMemo(() => withinRadius(allListings, nearby.origin, nearby.radius),
+    [allListings, nearby.origin, nearby.radius]);
+  const pins = useMemo(() => listings.filter((row): row is Pin => located(row)), [listings]);
   const [needsRefresh, setNeedsRefresh] = useState(true);
   const [dataSource, setDataSource] = useState<DataSource>('loading');
   const [loading, setLoading] = useState(false);
@@ -251,6 +266,8 @@ function ListingAppContent() {
 
   const currentFilters = useMemo(() => {
     const active: string[] = [];
+    if (filters.q) active.push(`“${filters.q}”`);
+    if (filters.roommateOnly) active.push('Ở ghép');
     if (filters.area.trim()) active.push(filters.area.trim());
     if (filters.minPrice) active.push(`Từ ${money(Number(filters.minPrice.replace(/\D/g, '')))}`);
     if (filters.maxPrice) active.push(`Đến ${money(Number(filters.maxPrice.replace(/\D/g, '')))}`);
@@ -260,14 +277,26 @@ function ListingAppContent() {
   }, [filters]);
 
   function openFilters() {
-    setDraft({ ...filters, area: searchText || filters.area });
+    setDraft({ ...filters, q: searchText });
     setScreen('filters');
   }
 
+  function togglePriceLimit() {
+    const maxPrice = parsePrice(filters.maxPrice) === 3000000 ? '' : '3000000';
+    const next = { ...filters, q: searchText, maxPrice };
+    if (maxPrice && (parsePrice(filters.minPrice) ?? 0) > 3000000) {
+      setDraft(next);
+      setScreen('filters');
+      return;
+    }
+    applyFilters(next);
+  }
+
   function applyFilters(nextFilters: ListingFilters) {
-    const cleaned = { ...nextFilters, area: nextFilters.area.trim() };
+    if (nextFilters === EMPTY_FILTERS) nearby.clear();
+    const cleaned = { ...nextFilters, q: nextFilters.q.trim(), area: nextFilters.area.trim() };
     setFilters(cleaned);
-    setSearchText(cleaned.area);
+    setSearchText(cleaned.q);
     setScreen('list');
     loadListings(cleaned);
   }
@@ -359,7 +388,10 @@ function ListingAppContent() {
           setNeedsRefresh(true);
         } else {
           setListings(current => current.map(item =>
-            item.id === detail.id ? { ...item, photoUrls: detail.photoUrls } : item,
+            item.id === detail.id ? {
+              ...item, photoUrls: detail.photoUrls, latitude: detail.latitude, longitude: detail.longitude,
+              roommateWanted: detail.roommateWanted, availableSpots: detail.availableSpots,
+            } : item,
           ));
         }
       }
@@ -422,9 +454,9 @@ function ListingAppContent() {
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.locationTop}>
-              <View>
+              <View style={styles.flex}>
                 <Text style={styles.eyebrow}>BẠN MUỐN Ở ĐÂU?</Text>
-                <Text style={styles.locationText}>⌖  TP. Hồ Chí Minh</Text>
+                <Text style={styles.locationText} numberOfLines={1}>⌖  {filters.area || 'Tất cả khu vực'}</Text>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -440,14 +472,17 @@ function ListingAppContent() {
             <Text style={styles.heroSub}>Tìm nơi ở phù hợp với bạn và túi tiền.</Text>
 
             <View style={styles.searchRow}>
-              <Text style={styles.searchGlyph}>⌕</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Tìm theo từ khóa"
+                hitSlop={8} onPress={() => applyFilters({ ...filters, q: searchText })}>
+                <Text style={styles.searchGlyph}>⌕</Text>
+              </Pressable>
               <TextInput
-                accessibilityLabel="Tìm khu vực, trường học"
-                placeholder="Khu vực, trường học..."
+                accessibilityLabel="Tìm theo tiêu đề hoặc địa chỉ"
+                placeholder="Tiêu đề hoặc địa chỉ..."
                 placeholderTextColor={colors.muted}
                 value={searchText}
                 onChangeText={setSearchText}
-            onSubmitEditing={() => applyFilters({ ...filters, area: searchText })}
+                onSubmitEditing={() => applyFilters({ ...filters, q: searchText })}
                 returnKeyType="search"
                 style={styles.searchInput}
               />
@@ -459,13 +494,47 @@ function ListingAppContent() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickChips}>
               <Choice
                 label="Tất cả"
-                selected={!filters.area && !filters.minPrice && !filters.maxPrice && filters.occupants === null && filters.petsAllowed === null}
+                selected={currentFilters.length === 0}
                 onPress={() => applyFilters(EMPTY_FILTERS)}
               />
-              <Choice label="Tối đa 3 triệu" selected={filters.maxPrice === '3000000'} onPress={() => applyFilters({ ...EMPTY_FILTERS, maxPrice: '3000000' })} />
-              <Choice label="Cho nuôi thú cưng" selected={filters.petsAllowed === true} onPress={() => applyFilters({ ...EMPTY_FILTERS, petsAllowed: true })} />
+              <Choice label="Ở ghép" selected={filters.roommateOnly}
+                onPress={() => applyFilters({ ...filters, q: searchText, roommateOnly: !filters.roommateOnly })} />
+              <Choice label="Tối đa 3 triệu" selected={parsePrice(filters.maxPrice) === 3000000}
+                onPress={togglePriceLimit} />
+              <Choice label="Cho nuôi thú cưng" selected={filters.petsAllowed === true}
+                onPress={() => applyFilters({ ...filters, q: searchText, petsAllowed: filters.petsAllowed === true ? null : true })} />
             </ScrollView>
 
+            {Platform.OS === 'android' && (
+              <>
+                <View style={styles.mapActions}>
+                  <Pressable accessibilityRole="button" disabled={loading || nearby.busy}
+                    style={styles.mapAction} onPress={() => setMapOpen(true)}>
+                    <Text style={styles.mapLabel}>{`Bản đồ (${pins.length})`}</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" style={styles.mapAction}
+                    onPress={nearby.origin || nearby.busy ? nearby.clear : nearby.locate}>
+                    <Text style={styles.mapLabel}>
+                      {nearby.busy ? 'Hủy định vị' : nearby.origin ? 'Tắt Quanh đây' : 'Quanh đây'}
+                    </Text>
+                  </Pressable>
+                </View>
+                {nearby.busy && <Text style={styles.geoNote}>Đang lấy vị trí…</Text>}
+                {nearby.origin && (
+                  <View style={styles.optionsRow}>
+                    {[1, 3, 5].map(km => (
+                      <Choice key={km} label={km + ' km'} selected={km === nearby.radius}
+                        onPress={() => nearby.setRadius(km)} />
+                    ))}
+                  </View>
+                )}
+                {nearby.origin && <Text style={styles.geoNote}>Gần nhất trước · Chỉ tính các phòng đã ghim.</Text>}
+                {nearby.message ? <Text accessibilityRole="alert" style={styles.geoNote}>{nearby.message}</Text> : null}
+                {mapOpen && <RoomMap mode="browse" sample={filteredSamples} pins={pins}
+                  missing={listings.length - pins.length} onClose={() => setMapOpen(false)}
+                  onOpen={openPublicDetail} />}
+              </>
+            )}
             <View style={styles.sectionHeading}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>Phòng dành cho bạn</Text>
               <Text style={styles.resultCount}>{loading ? 'Đang tải...' : `${listings.length} phòng`}</Text>
@@ -828,6 +897,12 @@ function FilterScreen({
         <Text accessibilityRole="header" style={styles.filterHero}>Thu hẹp tìm kiếm,{ '\n' }tìm đúng nơi mình cần.</Text>
         <Text style={styles.filterIntro}>Chọn những điều quan trọng với bạn.</Text>
 
+        <Text style={styles.formSection}>Từ khóa</Text>
+        <View style={styles.locationInputWrap}>
+          <TextInput accessibilityLabel="Từ khóa tìm phòng" placeholder="Tiêu đề hoặc địa chỉ"
+            placeholderTextColor={colors.muted} value={filters.q}
+            onChangeText={q => update({ q })} style={styles.locationInput} />
+        </View>
         <Text style={styles.formSection}>Khu vực</Text>
         <Text style={styles.fieldCaption}>Tỉnh / Thành phố, quận / huyện, phường / xã</Text>
         <View style={styles.locationInputWrap}>
@@ -852,7 +927,13 @@ function FilterScreen({
           <Text accessibilityRole="alert" style={styles.listOperationError}>Giá tối thiểu không được lớn hơn giá tối đa.</Text>
         ) : <Text style={styles.helperText}>Giá thuê tính theo đồng Việt Nam.</Text>}
 
-        <Text style={styles.formSection}>Số người ở</Text>
+        <Text style={styles.formSection}>Hình thức thuê</Text>
+        <View style={styles.optionsRow}>
+          <Choice label="Tất cả" selected={!filters.roommateOnly} onPress={() => update({ roommateOnly: false })} />
+          <Choice label="Chỉ tin ở ghép" selected={filters.roommateOnly} onPress={() => update({ roommateOnly: true })} />
+        </View>
+        {filters.roommateOnly && <Text style={styles.helperText}>Chỉ hiện phòng còn đủ chỗ cho nhóm của bạn.</Text>}
+        <Text style={styles.formSection}>{filters.roommateOnly ? 'Số người cần ở ghép' : 'Số người ở'}</Text>
         <View style={styles.optionsRow}>
           <Choice label="Bất kỳ" selected={filters.occupants === null} onPress={() => update({ occupants: null })} />
           <Choice label="1 người" selected={filters.occupants === 1} onPress={() => update({ occupants: 1 })} />
@@ -953,10 +1034,9 @@ function DetailScreen({
 
         <View style={styles.detailContent}>
           <View style={styles.tagsRow}>
-            <Text style={styles.tag}>Còn phòng</Text>
+            <Text style={styles.tag}>{availabilityLabel(listing)}</Text>
             {listing.furnished && <Text style={styles.tag}>Đầy đủ nội thất</Text>}
             {listing.petsAllowed && <Text style={styles.tag}>Cho nuôi thú cưng</Text>}
-            {listing.roommateWanted && <Text style={styles.tag}>Ở ghép · Còn {listing.availableSpots} chỗ</Text>}
           </View>
           <Text accessibilityRole="header" style={styles.detailTitle}>{listing.title}</Text>
           {listing.ownerVerified ? <Text style={styles.tag}>Chủ nhà đã xác minh</Text> : null}
@@ -1080,6 +1160,10 @@ export default function ListingApp() {
 }
 
 const styles = StyleSheet.create({
+  mapActions: { flexDirection: 'row', gap: 10, marginVertical: 10 },
+  mapAction: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.greenSoft, borderRadius: 12 },
+  mapLabel: { color: colors.greenDark, fontWeight: '700' },
+  geoNote: { color: colors.ink, fontSize: 13, lineHeight: 18, marginVertical: 5 },
   app: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
   listContent: { paddingHorizontal: 16, paddingBottom: 12 },

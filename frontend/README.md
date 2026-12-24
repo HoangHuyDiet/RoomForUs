@@ -18,6 +18,37 @@ Dùng backend có migration `20261225-0900-rental-feedback.xml`, tài khoản ch
 4. C mở chi tiết → **Báo cáo tin đăng**, chọn lý do, gửi. D vào **Tài khoản → Xác minh chủ nhà → Duyệt báo cáo tin** và chọn **Đánh dấu đã xử lý** hoặc **Bác báo cáo**. Tải lại để kiểm tra báo cáo biến mất khỏi hàng chờ. A, B, C không có quyền duyệt.
 5. Khi thử mất mạng, kiểm tra form giữ nội dung để gửi lại. Luôn dùng tài khoản thử nghiệm và tránh đưa thông tin cá nhân vào nhận xét công khai.
 
+## Kiểm tra tìm kiếm, ở ghép và bản đồ cùng nhau
+
+Chạy cả backend và frontend trên nhánh tích hợp. Form chủ tin dùng `roommateWanted`
+và `availableSpots` theo PR #21. Để thử, tạo hai tin có chung từ khóa và còn lần lượt
+1 và 2 chỗ, ghim ở hai địa điểm khác nhau. Tìm từ khóa, chọn **Ở ghép**, nhóm
+2 người rồi mở **Bản đồ**. Chỉ tin còn đủ 2 chỗ có ghim. Bật **Quanh đây**,
+đổi bán kính và tắt lại để kiểm tra từ khóa, giá và số người được giữ nguyên.
+
+## 16 và 17 · Bản đồ và Quanh đây trên Android
+
+Dùng backend có migration `20261224-1800-listing-location.xml`. Cài thư viện bằng
+`npm.cmd ci` nếu máy chưa có MapLibre, khởi động Metro và build lại ứng dụng bằng
+`npm.cmd run android`. Chỉ tải lại JavaScript sẽ không cài được thư viện native.
+
+1. Trong **Tin của tôi**, tạo hoặc sửa tin. Chọn vị trí trên bản đồ, phóng to, chạm đặt ghim và nhấn **Dùng vị trí này**. Kiểm tra điểm đã chọn trước khi lưu. Vị trí công khai sau khi đăng tin. Có thể đổi hoặc gỡ ghim.
+2. Trong **Tìm phòng**, áp dụng bộ lọc rồi nhấn **Bản đồ**. Chỉ các tin có đủ tọa độ mới có ghim. Chạm ghim giá để mở chi tiết. Nếu các ghim trùng nhau hoặc nền bản đồ lỗi, chọn tên phòng trong danh sách dưới bản đồ. Trở về **Danh sách** để xem cả tin chưa ghim.
+3. Nhấn **Quanh đây** để xin vị trí một lần. Chọn 1, 3 hoặc 5 km (mặc định 5). Ứng dụng tính khoảng cách đường chim bay với các kết quả đã lọc trên thiết bị và xếp gần nhất trước. Phòng chưa có tọa độ không được tính trong bán kính. Tắt **Quanh đây** để bỏ giới hạn khoảng cách.
+4. Thử quyền gần đúng, từ chối quyền và tắt định vị. Khi không lấy được vị trí sau 15 giây, có thể tiếp tục nhập khu vực hoặc nhấn **Quanh đây** lần nữa. Không dùng vị trí nền. Phép lọc cục bộ dựa vào API hiện trả toàn bộ kết quả, cần xem lại nếu thêm phân trang.
+
+### Dữ liệu kiểm thử
+
+Tạo ba tin công khai trong cùng khu vực. Đặt tọa độ A (20.981, 105.784), B (20.982, 105.804) và bỏ trống vị trí C. Trên máy ảo, đặt vị trí thử bằng
+`adb.exe -e emu geo fix 105.784 20.981` sau khi cấp quyền (kinh độ trước vĩ độ).
+Danh sách thường có cả ba tin, bản đồ có hai ghim. Ở 5 km thấy A và B, ở 1 km chỉ thấy A.
+
+### Nguồn bản đồ
+
+MapLibre dùng [OpenFreeMap Liberty](https://openfreemap.org/quick_start/). Khi mở bản đồ, ứng dụng tải dữ liệu vùng đang xem từ dịch vụ này.
+Riêng bản Android debug cho phép thử nền cục bộ nếu tất cả các ghim nằm trong [ô Hà Nội 12/3251/1803](https://tiles.openfreemap.org/planet/20261220_080001_pt/12/3251/1803.pbf). Ra ngoài ô sẽ không có đường trên nền cục bộ. Chế độ này vẫn dùng tin của API, trừ khi có nhãn dữ liệu mẫu.
+Dữ liệu OpenFreeMap · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL).
+
 ## Kiểm thử danh sách, bộ lọc và chi tiết phòng trên Android
 
 Backend cần chạy ở cổng `8080` và kết nối được PostgreSQL. Đặt `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` theo hướng dẫn trong [backend README](../backend/README.md); dự án backend cần JDK 21. Liquibase tự chạy migration khi ứng dụng khởi động.
