@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261223-1100-create-rental-contracts" author="roomforus">
+        <sql>
+            CREATE TABLE rental_contracts (
+                id UUID PRIMARY KEY,
+                listing_id UUID NOT NULL REFERENCES listings(id),
+                tenant_id UUID NOT NULL REFERENCES users(id),
+                starts_on DATE NOT NULL,
+                monthly_rent NUMERIC(14, 0) NOT NULL CHECK (monthly_rent &gt; 0),
+                ended_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL,
+                created_by UUID,
+                updated_by UUID
+            );
+            CREATE UNIQUE INDEX rental_contracts_active_listing ON rental_contracts(listing_id) WHERE ended_at IS NULL;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

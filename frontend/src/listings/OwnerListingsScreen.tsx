@@ -20,6 +20,7 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import { listingApi, listingImageSource } from './api';
 import { OwnerDashboard } from './OwnerDashboard';
 import type { Listing, ListingInput, ListingStatus } from './api';
+import { RentalContractsScreen } from './RentalContractsScreen';
 
 type Props = {
   token: string;
@@ -167,6 +168,7 @@ export default function OwnerListingsScreen({
   const [items, setItems] = useState<Listing[]>([]);
   const [showDashboard, setShowDashboard] = useState(false);
   const [nextPage, setNextPage] = useState<number | null>(null);
+  const [contractListing, setContractListing] = useState<Listing | null>(null);
   const [editor, setEditor] = useState<{
     id?: string;
     copying?: boolean;
@@ -247,6 +249,8 @@ export default function OwnerListingsScreen({
     if (editor) {
       setEditor(null);
       setError('');
+    } else if (contractListing) {
+      setContractListing(null);
     } else {
       onBack();
     }
@@ -262,6 +266,11 @@ export default function OwnerListingsScreen({
     );
     return () => subscription.remove();
   });
+
+  if (contractListing) {
+    return <RentalContractsScreen key={contractListing.id} listing={contractListing}
+      token={token} onBack={() => setContractListing(null)} onExpired={onExpired} />;
+  }
 
   function open(listing?: Listing, copying = false) {
     setError('');
@@ -565,6 +574,7 @@ export default function OwnerListingsScreen({
                 <Text style={styles.muted}>
                   {listing.wardCommune}, {listing.provinceCity}
                 </Text>
+                <Action label="Hợp đồng và người thuê" plain disabled={busy} onPress={() => setContractListing(listing)} />
                 <View style={styles.actions}>
                   <Action
                     label="Sao chép tin"
