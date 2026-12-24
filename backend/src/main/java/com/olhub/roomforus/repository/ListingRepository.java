@@ -17,6 +17,14 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
 
     Page<Listing> findByOwnerId(UUID ownerId, Pageable pageable);
 
+    interface StatusCount {
+        Listing.Status getStatus();
+        long getTotal();
+    }
+
+    @Query("select l.status as status, count(l) as total from Listing l where l.ownerId = :owner group by l.status")
+    List<StatusCount> countStatusesByOwner(@Param("owner") UUID owner);
+
     boolean existsByIdAndStatus(UUID id, Listing.Status status);
 
     Optional<Listing> findByIdAndStatus(UUID id, Listing.Status status);

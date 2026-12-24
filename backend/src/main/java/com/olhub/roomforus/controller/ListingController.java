@@ -5,6 +5,7 @@ import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.request.ListingRequest;
 import com.olhub.roomforus.dto.request.ListingStatusRequest;
 import com.olhub.roomforus.dto.response.ListingResponse;
+import com.olhub.roomforus.dto.response.OwnerDashboardResponse;
 import com.olhub.roomforus.dto.response.PageResponse;
 import com.olhub.roomforus.dto.response.ResponseGeneral;
 import com.olhub.roomforus.exception.auth.AuthException;
@@ -67,6 +68,11 @@ public class ListingController {
         }
         return ok(listings.findMine(owner(), PageRequest.of(page, size, Sort.by(
                 Sort.Order.desc("createdAt"), Sort.Order.desc("id")))), locale);
+    }
+
+    @GetMapping("/me/owner-dashboard")
+    public ResponseGeneral<OwnerDashboardResponse> ownerDashboard(Locale locale) {
+        return ok(listings.ownerDashboard(owner()), locale);
     }
 
     @PostMapping("/listings")

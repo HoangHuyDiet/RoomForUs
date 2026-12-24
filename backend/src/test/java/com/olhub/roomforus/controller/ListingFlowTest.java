@@ -30,6 +30,22 @@ class ListingFlowTest {
     @Autowired private JwtService jwt;
 
     @Test
+    void dashboardCountsOnlyOwnersListingsWithNoPagination() throws Exception {
+        String owner = bearer();
+        String other = bearer();
+        String area = "Dashboard";
+        createListing(owner, "Bản nháp", area, 2_000_000, 2, false, List.of());
+        createAndPublish(owner, "Tin công khai", area, 2_000_000, 2, false, List.of());
+        createListing(other, "Tin tài khoản khác", area, 2_000_000, 2, false, List.of());
+        http.perform(get("/api/v1/me/owner-dashboard")).andExpect(status().isUnauthorized());
+        http.perform(get("/api/v1/me/owner-dashboard").header("Authorization", owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.drafts").value(1))
+                .andExpect(jsonPath("$.data.published").value(1))
+                .andExpect(jsonPath("$.data.closed").value(0));
+    }
+
+    @Test
     void disabledImageStorageReturnsUnavailableToAuthenticatedOwner() throws Exception {
         var image = new MockMultipartFile("file", "room.png", "image/png", new byte[] {1});
         http.perform(multipart("/api/v1/listing-images").file(image).header("Authorization", bearer()))

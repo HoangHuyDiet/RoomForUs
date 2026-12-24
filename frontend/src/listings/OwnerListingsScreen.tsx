@@ -18,6 +18,7 @@ import { ApiError } from '../api/client';
 import { authApi } from '../auth/api';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { listingApi, listingImageSource } from './api';
+import { OwnerDashboard } from './OwnerDashboard';
 import type { Listing, ListingInput, ListingStatus } from './api';
 
 type Props = {
@@ -164,6 +165,7 @@ export default function OwnerListingsScreen({
   onPublicListingsChanged,
 }: Props) {
   const [items, setItems] = useState<Listing[]>([]);
+  const [showDashboard, setShowDashboard] = useState(false);
   const [nextPage, setNextPage] = useState<number | null>(null);
   const [editor, setEditor] = useState<{
     id?: string;
@@ -238,6 +240,10 @@ export default function OwnerListingsScreen({
 
   function back() {
     if (pending.current) return;
+    if (showDashboard) {
+      setShowDashboard(false);
+      return;
+    }
     if (editor) {
       setEditor(null);
       setError('');
@@ -396,6 +402,10 @@ export default function OwnerListingsScreen({
     }
   }
 
+  if (showDashboard) {
+    return <OwnerDashboard key={token} token={token} onBack={() => setShowDashboard(false)} />;
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -537,6 +547,7 @@ export default function OwnerListingsScreen({
             {!busy && !error && items.length === 0 ? (
               <Text style={styles.muted}>Bạn chưa có tin phòng nào.</Text>
             ) : null}
+            <Action label="Tổng quan cho thuê" plain disabled={busy} onPress={() => setShowDashboard(true)} />
             {items.map(listing => (
               <View key={listing.id} style={styles.card}>
                 <Text style={styles.badge}>{labels[listing.status]}</Text>
