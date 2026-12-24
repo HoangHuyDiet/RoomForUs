@@ -50,9 +50,12 @@ function toListing(value: PublicListingResponse): Listing {
 
 function queryString(filters: ListingFilters) {
   const query: string[] = [];
+  const keyword = filters.q.trim();
   const area = filters.area.trim();
   const minimum = parsePrice(filters.minPrice);
   const maximum = parsePrice(filters.maxPrice);
+  if (keyword) query.push(`q=${encodeURIComponent(keyword)}`);
+  if (filters.roommateOnly) query.push('roommateOnly=true');
   if (area) query.push(`area=${encodeURIComponent(area)}`);
   if (minimum !== undefined) query.push(`minPrice=${minimum}`);
   if (maximum !== undefined) query.push(`maxPrice=${maximum}`);

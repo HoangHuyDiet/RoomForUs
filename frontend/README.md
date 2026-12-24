@@ -2,6 +2,14 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 # Getting Started
 
+## Kiểm tra tìm kiếm, ở ghép và bản đồ cùng nhau
+
+Chạy cả backend và frontend trên nhánh tích hợp. Form chủ tin dùng `roommateWanted`
+và `availableSpots` theo PR #21. Để thử, tạo hai tin có chung từ khóa và còn lần lượt
+1 và 2 chỗ, ghim ở hai địa điểm khác nhau. Tìm từ khóa, chọn **Ở ghép**, nhóm
+2 người rồi mở **Bản đồ**. Chỉ tin còn đủ 2 chỗ có ghim. Bật **Quanh đây**,
+đổi bán kính và tắt lại để kiểm tra từ khóa, giá và số người được giữ nguyên.
+
 ## 16 và 17 · Bản đồ và Quanh đây trên Android
 
 Dùng backend có migration `20261224-1800-listing-location.xml`. Cài thư viện bằng
