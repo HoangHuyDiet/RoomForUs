@@ -4,6 +4,7 @@ import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.request.ListingRequest;
 import com.olhub.roomforus.dto.request.ListingStatusRequest;
 import com.olhub.roomforus.dto.response.ListingResponse;
+import com.olhub.roomforus.dto.response.OwnerDashboardResponse;
 import com.olhub.roomforus.dto.response.PageResponse;
 import com.olhub.roomforus.entity.Listing;
 import com.olhub.roomforus.entity.Listing.Status;
@@ -27,6 +28,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ListingServiceImpl implements ListingService {
+    @Override
+    @Transactional(readOnly = true)
+    public OwnerDashboardResponse ownerDashboard(UUID owner) {
+        var counts = listings.countStatusesByOwner(owner).stream().collect(
+                java.util.stream.Collectors.toMap(ListingRepository.StatusCount::getStatus,
+                        ListingRepository.StatusCount::getTotal));
+        return new OwnerDashboardResponse(counts.getOrDefault(Listing.Status.DRAFT, 0L),
+                counts.getOrDefault(Listing.Status.PUBLISHED, 0L), counts.getOrDefault(Listing.Status.CLOSED, 0L));
+    }
     private final ListingRepository listings;
     private final ListingPhotoRepository photos;
 
