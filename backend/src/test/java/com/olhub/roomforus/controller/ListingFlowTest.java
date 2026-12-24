@@ -185,6 +185,57 @@ class ListingFlowTest {
     }
 
     @Test
+    void keywordAndRoommateFiltersRespectPublishedStatusAndRemainingSlots() throws Exception {
+        String owner = bearer();
+        String area = "Linh Trung " + UUID.randomUUID();
+        String path = "/api/v1/listings";
+        String input = json.writeValueAsString(Map.ofEntries(
+                Map.entry("title", "Studio ban công 100%"),
+                Map.entry("description", "Tin ở ghép"),
+                Map.entry("provinceCity", "TP. Hồ Chí Minh"),
+                Map.entry("wardCommune", area),
+                Map.entry("streetAddress", "24 Trần Phú"),
+                Map.entry("monthlyRent", 2_800_000),
+                Map.entry("areaM2", 28),
+                Map.entry("maxOccupants", 4),
+                Map.entry("roommateWanted", true),
+                Map.entry("availableSpots", 1),
+                Map.entry("furnished", true), Map.entry("petsAllowed", true), Map.entry("photos", List.of())));
+        String id = json.readTree(http.perform(post(path).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString())
+                .path("data").path("id").asText();
+        String regular = createAndPublish(owner, "Studio thường", area, 2_800_000, 4, true, List.of());
+        http.perform(get(path).param("area", area).param("roommateOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path + "/" + regular)).andExpect(jsonPath("$.data.roommateWanted").value(false))
+                .andExpect(jsonPath("$.data.availableSpots").doesNotExist());
+        String detail = path + "/" + id;
+        http.perform(patch(detail + "/status").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        http.perform(get(detail)).andExpect(jsonPath("$.data.availableSpots").value(1));
+        for (String q : List.of("  STUDIO  ", "Trần Phú", "Linh Trung", "Hồ Chí Minh", "100%")) {
+            http.perform(get(path).param("q", q).param("area", area).param("occupants", "1")
+                            .param("maxPrice", "3000000").param("petsAllowed", "true").param("roommateOnly", "true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].id").value(id))
+                    .andExpect(jsonPath("$.data[0].roommateWanted").value(true))
+                    .andExpect(jsonPath("$.data[0].availableSpots").value(1));
+        }
+        http.perform(get(path).param("area", area).param("roommateOnly", "true").param("occupants", "2"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "%"))
+                .andExpect(jsonPath("$.data.length()").value(1));
+        http.perform(get(path).param("area", area).param("q", "Studio").param("maxPrice", "2700000"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "Studio").param("petsAllowed", "false"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "Không khớp"))
+                .andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
     void ownerCanPinKeepAndRemovePublishedLocation() throws Exception {
         String owner = bearer();
         String area = "Map " + UUID.randomUUID();

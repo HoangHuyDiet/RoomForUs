@@ -1,5 +1,14 @@
 # Backend RoomForUs
 
+## Tìm theo tiêu đề, địa chỉ và số chỗ (07, 21)
+
+Ví dụ `GET /api/v1/listings?q=studio&area=Hà%20Đông&roommateOnly=true&occupants=2`.
+Từ khóa tìm chuỗi con trong tiêu đề, tên đường, phường/xã hoặc tỉnh/thành, không phân biệt hoa thường, có phân biệt dấu.
+Khi chọn ở ghép, chỉ lấy tin công khai có `availableSpots` đủ cho cả nhóm (mặc định 1).
+Theo PR #21, form và API dùng `roommateWanted` cùng `availableSpots`. Không tạo thêm cột loại tin.
+Nếu từng thử bản cũ có `listingType` và `availableSlots`, hãy mở tin đó trong Tin của tôi,
+chọn Tìm người ở ghép và cập nhật lại số chỗ. Hai cột thử nghiệm cũ không được dùng để lọc.
+
 ## Vị trí tin phòng (16, 17)
 
 POST và PUT tin nhận cặp số `latitude` (−90 đến 90) và `longitude` (−180 đến 180).

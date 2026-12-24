@@ -47,6 +47,8 @@ public class ListingController {
 
     @GetMapping("/listings")
     public ResponseGeneral<List<ListingResponse>> searchPublic(
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "false") boolean roommateOnly,
             @RequestParam(required = false) String area,
             @RequestParam(required = false) @DecimalMin("0.0") BigDecimal minPrice,
             @RequestParam(required = false) @DecimalMin("0.0") BigDecimal maxPrice,
@@ -55,7 +57,7 @@ public class ListingController {
             Locale locale) {
         log.info("(searchPublic) area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
                 area, minPrice, maxPrice, occupants, petsAllowed);
-        return ok(listings.searchPublished(area, minPrice, maxPrice, occupants, petsAllowed), locale);
+        return ok(listings.searchPublished(q, roommateOnly, area, minPrice, maxPrice, occupants, petsAllowed), locale);
     }
 
     @GetMapping("/me/listings")

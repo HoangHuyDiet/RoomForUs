@@ -46,11 +46,13 @@ public class ListingServiceImpl implements ListingService {
     @Override
     @Transactional(readOnly = true)
     public List<ListingResponse> searchPublished(
-            String area, BigDecimal minPrice, BigDecimal maxPrice, Integer occupants, Boolean petsAllowed) {
-        String normalizedArea = area == null ? null : area.strip();
+            String q, boolean roommateOnly, String area, BigDecimal minPrice, BigDecimal maxPrice,
+            Integer occupants, Boolean petsAllowed) {
+        String keyword = q == null ? "" : q.strip();
+        String normalizedArea = area == null ? "" : area.strip();
         log.info("(searchPublished) area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
                 normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
-        var matches = listings.searchPublished(normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
+        var matches = listings.searchPublished(keyword, roommateOnly, normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
         if (matches.isEmpty()) {
             return List.of();
         }
