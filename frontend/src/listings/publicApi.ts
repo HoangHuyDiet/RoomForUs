@@ -15,6 +15,8 @@ type PublicListingResponse = {
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
+  roommateWanted?: boolean;
+  availableSpots?: number | null;
   furnished: boolean;
   petsAllowed: boolean;
   status: 'DRAFT' | 'PUBLISHED' | 'CLOSED';
@@ -32,6 +34,8 @@ function toListing(value: PublicListingResponse): Listing {
     monthlyRent: value.monthlyRent,
     areaM2: value.areaM2,
     maxOccupants: value.maxOccupants,
+    roommateWanted: value.roommateWanted,
+    availableSpots: value.availableSpots,
     furnished: Boolean(value.furnished),
     petsAllowed: Boolean(value.petsAllowed),
     photoUrls: [...(value.photos ?? [])]

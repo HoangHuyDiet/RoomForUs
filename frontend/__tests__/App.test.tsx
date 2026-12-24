@@ -368,6 +368,8 @@ test('retains changes after a failed copy save and retries as a new draft', asyn
     monthlyRent: copy.monthlyRent,
     areaM2: copy.areaM2,
     maxOccupants: copy.maxOccupants,
+    roommateWanted: false,
+    availableSpots: null,
     furnished: true,
     petsAllowed: true,
     photos,

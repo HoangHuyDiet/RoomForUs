@@ -160,6 +160,30 @@ class ListingFlowTest {
                 .andExpect(jsonPath("$.data[0].photos[0].imageUrl").value(secondPhoto));
     }
 
+    @Test
+    void publishesRoommateSpotsAndRejectsCountsOverCapacity() throws Exception {
+        String owner = bearer();
+        String input = """
+                {"title":"Tìm người ở ghép","description":"Gần trường","provinceCity":"Hà Nội",
+                 "wardCommune":"Cầu Giấy","streetAddress":"2 Đường A","monthlyRent":2200000,
+                 "areaM2":20.5,"maxOccupants":4,"furnished":true,"petsAllowed":false,
+                 "roommateWanted":true,"availableSpots":1,"photos":[]}
+                """;
+        http.perform(post("/api/v1/listings").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input.replace("\"availableSpots\":1", "\"availableSpots\":5")))
+                .andExpect(status().isBadRequest());
+        var created = http.perform(post("/api/v1/listings").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = json.readTree(created).path("data").path("id").asText();
+        http.perform(patch("/api/v1/listings/{id}/status", id).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        http.perform(get("/api/v1/listings/{id}", id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roommateWanted").value(true))
+                .andExpect(jsonPath("$.data.availableSpots").value(1));
+    }
+
     private String createAndPublish(
             String owner, String title, String ward, int rent, int occupants, boolean pets, List<String> imageUrls)
             throws Exception {

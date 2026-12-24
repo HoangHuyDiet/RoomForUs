@@ -14,6 +14,8 @@ export type Listing = ListingSummary & {
   streetAddress: string;
   furnished: boolean;
   petsAllowed: boolean;
+  roommateWanted?: boolean;
+  availableSpots?: number | null;
 };
 
 export type ListingFilters = {

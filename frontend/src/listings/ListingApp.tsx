@@ -936,6 +936,7 @@ function DetailScreen({
             <Text style={styles.tag}>Còn phòng</Text>
             {listing.furnished && <Text style={styles.tag}>Đầy đủ nội thất</Text>}
             {listing.petsAllowed && <Text style={styles.tag}>Cho nuôi thú cưng</Text>}
+            {listing.roommateWanted && <Text style={styles.tag}>Ở ghép · Còn {listing.availableSpots} chỗ</Text>}
           </View>
           <Text accessibilityRole="header" style={styles.detailTitle}>{listing.title}</Text>
           <Text style={styles.detailAddress}>⌖  {listing.streetAddress}, {listing.wardCommune}</Text>

@@ -135,6 +135,19 @@ public class ListingServiceImpl implements ListingService {
         listing.setMonthlyRent(input.monthlyRent());
         listing.setAreaM2(input.areaM2());
         listing.setMaxOccupants(input.maxOccupants());
+        Integer spots = listing.getAvailableSpots();
+        if (input.roommateWanted() != null) {
+            spots = input.availableSpots();
+            if (input.roommateWanted() != (spots != null)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+        } else if (input.availableSpots() != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (spots != null && spots > input.maxOccupants()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        listing.setAvailableSpots(spots);
         listing.setFurnished(input.furnished());
         listing.setPetsAllowed(input.petsAllowed());
     }
@@ -160,6 +173,8 @@ public class ListingServiceImpl implements ListingService {
                 listing.getMonthlyRent(),
                 listing.getAreaM2(),
                 listing.getMaxOccupants(),
+                listing.getAvailableSpots() != null,
+                listing.getAvailableSpots(),
                 listing.isFurnished(),
                 listing.isPetsAllowed(),
                 listing.getStatus().name(), listing.getCreatedAt(), listing.getUpdatedAt(),
