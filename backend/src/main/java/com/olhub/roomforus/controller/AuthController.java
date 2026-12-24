@@ -3,6 +3,7 @@ package com.olhub.roomforus.controller;
 import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.request.LoginRequest;
+import com.olhub.roomforus.dto.request.ChangePasswordRequest;
 import com.olhub.roomforus.dto.request.RegisterRequest;
 import com.olhub.roomforus.dto.request.UpdatePhoneRequest;
 import com.olhub.roomforus.dto.response.LoginResponse;
@@ -33,6 +34,14 @@ public class AuthController {
 
     private final AuthService auth;
     private final MessageService messages;
+
+    @PatchMapping("/me/password")
+    public ResponseGeneral<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request, Locale locale) {
+        var userId = SecurityUtils.getCurrentUserId()
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        auth.changePassword(userId, request.currentPassword(), request.newPassword());
+        return new ResponseGeneral<>("OK", messages.getMessage("auth.password-updated", locale), null);
+    }
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
