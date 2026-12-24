@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.olhub.roomforus.entity.User;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.security.JwtService;
@@ -75,6 +76,77 @@ class ListingFlowTest {
         http.perform(get(path)).andExpect(status().isNotFound());
         http.perform(get("/api/v1/me/listings").header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].status").value("CLOSED"));
+    }
+
+    @Test
+    void keywordAndRoommateFiltersRespectPublishedStatusAndRemainingSlots() throws Exception {
+        String owner = bearer();
+        String area = "Linh Trung " + UUID.randomUUID();
+        String path = "/api/v1/listings";
+        String input = json.writeValueAsString(Map.ofEntries(
+                Map.entry("title", "Studio ban công 100%"),
+                Map.entry("description", "Tin ở ghép"),
+                Map.entry("provinceCity", "TP. Hồ Chí Minh"),
+                Map.entry("wardCommune", area),
+                Map.entry("streetAddress", "24 Trần Phú"),
+                Map.entry("monthlyRent", 2_800_000),
+                Map.entry("areaM2", 28),
+                Map.entry("maxOccupants", 4),
+                Map.entry("listingType", "ROOMMATE"),
+                Map.entry("availableSlots", 1),
+                Map.entry("furnished", true), Map.entry("petsAllowed", true), Map.entry("photos", List.of())));
+        String id = json.readTree(http.perform(post(path).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString())
+                .path("data").path("id").asText();
+        String regular = createAndPublish(owner, "Studio thường", area, 2_800_000, 4, true, List.of());
+        http.perform(get(path).param("area", area).param("roommateOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path + "/" + regular)).andExpect(jsonPath("$.data.listingType").value("RENT"))
+                .andExpect(jsonPath("$.data.availableSlots").value(0));
+        String detail = path + "/" + id;
+        http.perform(patch(detail + "/status").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        http.perform(get(detail)).andExpect(jsonPath("$.data.availableSlots").value(1));
+        for (String q : List.of("  STUDIO  ", "Trần Phú", "Linh Trung", "Hồ Chí Minh", "100%")) {
+            http.perform(get(path).param("q", q).param("area", area).param("occupants", "1")
+                            .param("maxPrice", "3000000").param("petsAllowed", "true").param("roommateOnly", "true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].id").value(id))
+                    .andExpect(jsonPath("$.data[0].listingType").value("ROOMMATE"))
+                    .andExpect(jsonPath("$.data[0].availableSlots").value(1));
+        }
+        http.perform(get(path).param("area", area).param("roommateOnly", "true").param("occupants", "2"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "%"))
+                .andExpect(jsonPath("$.data.length()").value(1));
+        http.perform(get(path).param("area", area).param("q", "Studio").param("maxPrice", "2700000"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "Studio").param("petsAllowed", "false"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "Không khớp"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        ObjectNode fields = (ObjectNode) json.readTree(input);
+        String legacy = fields.deepCopy().remove(List.of("listingType", "availableSlots")).toString();
+        http.perform(put(detail).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON).content(legacy))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.listingType").value("ROOMMATE"))
+                .andExpect(jsonPath("$.data.availableSlots").value(1));
+        for (String invalid : List.of(fields.deepCopy().put("availableSlots", 5).toString(),
+                fields.deepCopy().put("availableSlots", -1).toString(), fields.deepCopy().put("listingType", "RENT").toString())) {
+            http.perform(put(detail).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        http.perform(put(detail).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON)
+                        .content(fields.put("availableSlots", 0).toString()))
+                .andExpect(status().isOk());
+        http.perform(get(path).param("area", area).param("roommateOnly", "true"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(patch(detail + "/status").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CLOSED\"}"))
+                .andExpect(status().isOk());
+        http.perform(get(path).param("area", area).param("q", "ban công"))
+                .andExpect(jsonPath("$.data").isEmpty());
     }
 
     @Test

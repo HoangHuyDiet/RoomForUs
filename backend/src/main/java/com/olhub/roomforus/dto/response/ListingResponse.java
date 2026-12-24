@@ -15,6 +15,8 @@ public record ListingResponse(
         BigDecimal monthlyRent,
         BigDecimal areaM2,
         Integer maxOccupants,
+        String listingType,
+        int availableSlots,
         Boolean furnished,
         Boolean petsAllowed,
         String status, Instant createdAt, Instant updatedAt, List<Photo> photos) {

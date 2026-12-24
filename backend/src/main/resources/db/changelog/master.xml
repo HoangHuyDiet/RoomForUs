@@ -9,4 +9,5 @@
     <include file="changes/20261201-1600-create-viewing-requests.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1700-adopt-uuidv7.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261222-1600-add-user-phone.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261224-1500-roommate-listings.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

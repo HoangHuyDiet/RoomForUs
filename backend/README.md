@@ -1,5 +1,14 @@
 # Backend RoomForUs
 
+## Tìm kiếm và lọc ở ghép (07, 21)
+
+`GET /api/v1/listings?q=studio&roommateOnly=true&occupants=2&maxPrice=3000000`
+
+- `q` tìm chuỗi con trong tiêu đề, tỉnh/thành, phường/xã hoặc địa chỉ đường. Không phân biệt hoa thường, có phân biệt dấu. `area` chỉ lọc địa chỉ. Các điều kiện được áp dụng đồng thời trên tin `PUBLISHED`.
+- Khi `roommateOnly=true`, chỉ lấy `ROOMMATE` còn ít nhất `occupants` chỗ (mặc định 1). Nếu tắt, bộ lọc số người giữ quy tắc sức chứa tối đa.
+- POST/PUT tin nhận `listingType` và `availableSlots`. Ví dụ thêm `"listingType":"ROOMMATE","availableSlots":1` vào JSON của phòng 4 người. Giá vẫn là giá cả phòng. Số chỗ còn nhận từ 0 đến `maxOccupants`. `RENT` có 0 chỗ ở ghép. Tin cũ được Liquibase gán `RENT` và 0. PUT bỏ cả hai trường giữ nguyên dữ liệu hiện có.
+- Danh sách công khai, chi tiết và tin của tôi trả cả hai trường. Form chủ tin cần gửi đúng hai trường khi đăng hoặc sửa tin ở ghép.
+
 Backend dùng Java 21, Maven Wrapper, Spring Boot 3.3 và PostgreSQL. Đặt JDK 21 cho module Maven trong IntelliJ hoặc đặt `JAVA_HOME` trỏ đến JDK 21 trước khi chạy lệnh.
 
 ## Chạy trên Windows

@@ -46,11 +46,13 @@ public class ListingServiceImpl implements ListingService {
     @Override
     @Transactional(readOnly = true)
     public List<ListingResponse> searchPublished(
-            String area, BigDecimal minPrice, BigDecimal maxPrice, Integer occupants, Boolean petsAllowed) {
-        String normalizedArea = area == null ? null : area.strip();
+            String q, boolean roommateOnly, String area, BigDecimal minPrice, BigDecimal maxPrice,
+            Integer occupants, Boolean petsAllowed) {
+        String keyword = q == null ? "" : q.strip();
+        String normalizedArea = area == null ? "" : area.strip();
         log.info("(searchPublished) area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
                 normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
-        var matches = listings.searchPublished(normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
+        var matches = listings.searchPublished(keyword, roommateOnly, normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
         if (matches.isEmpty()) {
             return List.of();
         }
@@ -127,6 +129,13 @@ public class ListingServiceImpl implements ListingService {
         if (input.photos().stream().map(ListingRequest.Photo::sortOrder).distinct().count() != input.photos().size()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
+        // Older clients omit both fields. Preserve roommate data when editing other fields.
+        Listing.Type type = input.listingType() == null ? listing.getListingType() : input.listingType();
+        int slots = input.availableSlots() != null ? input.availableSlots() : listing.getAvailableSlots();
+        if (type == Listing.Type.RENT && input.availableSlots() == null) slots = 0;
+        if (slots > input.maxOccupants() || (type == Listing.Type.RENT && slots != 0)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
         listing.setTitle(input.title().strip());
         listing.setDescription(input.description().strip());
         listing.setProvinceCity(input.provinceCity().strip());
@@ -135,6 +144,8 @@ public class ListingServiceImpl implements ListingService {
         listing.setMonthlyRent(input.monthlyRent());
         listing.setAreaM2(input.areaM2());
         listing.setMaxOccupants(input.maxOccupants());
+        listing.setListingType(type);
+        listing.setAvailableSlots(slots);
         listing.setFurnished(input.furnished());
         listing.setPetsAllowed(input.petsAllowed());
     }
@@ -160,6 +171,8 @@ public class ListingServiceImpl implements ListingService {
                 listing.getMonthlyRent(),
                 listing.getAreaM2(),
                 listing.getMaxOccupants(),
+                listing.getListingType().name(),
+                listing.getAvailableSlots(),
                 listing.isFurnished(),
                 listing.isPetsAllowed(),
                 listing.getStatus().name(), listing.getCreatedAt(), listing.getUpdatedAt(),

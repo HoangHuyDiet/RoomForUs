@@ -43,6 +43,17 @@ public class Listing extends AuditEntity {
     @Column(nullable = false)
     private int maxOccupants;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "listing_type", nullable = false, length = 16)
+    private Type listingType = Type.RENT;
+
+    @Column(name = "available_slots", nullable = false)
+    private int availableSlots;
+
+    public enum Type {
+        RENT, ROOMMATE
+    }
+
     @Column(nullable = false)
     private boolean furnished;
 

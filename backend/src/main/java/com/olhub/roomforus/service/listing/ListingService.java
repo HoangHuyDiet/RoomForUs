@@ -12,7 +12,8 @@ import org.springframework.data.domain.Pageable;
 public interface ListingService {
     PageResponse<ListingResponse> findMine(UUID owner, Pageable pageable);
     List<ListingResponse> searchPublished(
-            String area, BigDecimal minPrice, BigDecimal maxPrice, Integer occupants, Boolean petsAllowed);
+            String q, boolean roommateOnly, String area, BigDecimal minPrice, BigDecimal maxPrice,
+            Integer occupants, Boolean petsAllowed);
     ListingResponse findPublished(UUID id);
     ListingResponse create(UUID owner, ListingRequest input);
     ListingResponse update(UUID owner, UUID id, ListingRequest input);
