@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ApiError, request } from '../api/client';
 import { ActionButton, colors } from '../listings/ListingControls';
+import { ReportQueue } from '../feedback/ListingFeedback';
 
 type Profile = { status: 'NOT_SUBMITTED' | 'PENDING' | 'VERIFIED' | 'REJECTED'; reviewer: boolean };
 type Applicant = { id: string; name: string; note: string };
@@ -23,6 +24,7 @@ export function OwnerVerificationScreen({
   onExpired: () => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [reports, setReports] = useState(false);
   const [pending, setPending] = useState<Applicant[]>([]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,9 +52,10 @@ export function OwnerVerificationScreen({
   const load = useCallback(() => run(async () => {
     const headers = { Authorization: 'Bearer ' + token };
     const profileResult = await request<Profile>(profilePath, { headers });
+    if (!mounted.current) return;
+    setProfile(profileResult);
     const waiting = profileResult.reviewer ? await request<Applicant[]>(reviewPath, { headers }) : [];
     if (mounted.current) {
-      setProfile(profileResult);
       setPending(waiting);
     }
   }), [run, token]);
@@ -114,6 +117,10 @@ export function OwnerVerificationScreen({
       {error ? <ActionButton label="Tải lại trạng thái" onPress={load} disabled={busy} secondary /> : null}
       {profile?.reviewer ? (
         <>
+          <ActionButton label={reports ? 'Thu gọn báo cáo tin' : 'Duyệt báo cáo tin'} secondary
+            onPress={() => setReports(value => !value)} />
+          {reports && <ReportQueue token={token} onExpired={onExpired} />}
+          <Text style={styles.name}>Yêu cầu xác minh chủ nhà</Text>
           {pending.length === 0 ? <Text style={styles.text}>Chưa có yêu cầu chờ duyệt.</Text> : null}
           {pending.map(applicant => (
             <View key={applicant.id} style={styles.card}>

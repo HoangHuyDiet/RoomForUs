@@ -12,6 +12,7 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../api/client';
 import AuthScreen from '../auth/AuthScreen';
+import { ListingFeedback } from '../feedback/ListingFeedback';
 import { authSessionStorage } from '../auth/sessionStorage';
 import OwnerListingsScreen from './OwnerListingsScreen';
 import { useSavedListings } from './useSavedListings';
@@ -543,6 +544,9 @@ function ListingAppContent() {
         <DetailScreen
           listing={selectedListing}
           imageIndex={detailImageIndex}
+          feedbackToken={token}
+          onExpired={handleViewingExpired}
+          onSignIn={openAccountTab}
           onImageIndex={setDetailImageIndex}
           onBack={backFromDetail}
           topInset={insets.top}
@@ -588,6 +592,7 @@ function ListingAppContent() {
           savingIds={savingIds}
           onSignIn={openAccountTab}
           onOpen={listing => openDetail(listing, 'saved')}
+          onExpired={handleViewingExpired}
           onUnavailable={removeUnavailable}
           comparing={comparing}
           onCompare={() => setScreen('comparison')}
@@ -661,6 +666,7 @@ function UnavailableListingScreen({
 }
 
 function SavedScreen({
+  onExpired,
   listings,
   loading,
   error,
@@ -685,6 +691,7 @@ function SavedScreen({
   savedIds: Set<string>;
   savingIds: Set<string>;
   onSignIn: () => void;
+  onExpired: () => void;
   onOpen: (listing: ListingSummary) => void;
   onUnavailable: (id: string) => void;
   comparing: boolean;
@@ -710,6 +717,9 @@ function SavedScreen({
             onImageIndex={setImageIndex}
             onBack={back}
             backToComparison
+            feedbackToken={token}
+            onSignIn={onSignIn}
+            onExpired={onExpired}
             topInset={topInset}
             bottomInset={bottomInset}
             loading={false}
@@ -871,6 +881,9 @@ function FilterScreen({
 }
 
 function DetailScreen({
+  feedbackToken,
+  onExpired,
+  onSignIn,
   listing,
   backToComparison = false,
   imageIndex,
@@ -902,6 +915,9 @@ function DetailScreen({
   showSaveAction: boolean;
   showViewingAction?: boolean;
   backToComparison?: boolean;
+  feedbackToken: string | null;
+  onExpired: () => void;
+  onSignIn: () => void;
 }) {
   const photos = listing.photoUrls || [];
   const currentPhoto = photos[imageIndex];
@@ -968,6 +984,8 @@ function DetailScreen({
             <Text style={styles.tipMark}>✓</Text>
             <Text style={styles.tipText}>Tin đăng công khai đã được chủ nhà đăng lên RoomForUs.</Text>
           </View>
+          {showSaveAction && !loading && <ListingFeedback key={listing.id + ':' + feedbackToken}
+            listing={listing.id} token={feedbackToken} onExpired={onExpired} onSignIn={onSignIn} />}
         </View>
       </ScrollView>
       {message ? <Text accessibilityRole="alert" style={[styles.detailNotice, showViewingAction && styles.detailNoticeRaised]}>{message}</Text> : null}
