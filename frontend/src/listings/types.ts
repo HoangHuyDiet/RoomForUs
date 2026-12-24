@@ -12,6 +12,8 @@ export type ListingSummary = {
 export type Listing = ListingSummary & {
   description: string;
   streetAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   furnished: boolean;
   petsAllowed: boolean;
   roommateWanted?: boolean;

@@ -18,6 +18,8 @@ import { ApiError } from '../api/client';
 import { authApi } from '../auth/api';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { listingApi, listingImageSource } from './api';
+import { RoomMap } from './RoomMap';
+import { located } from './location';
 import type { Listing, ListingInput, ListingStatus } from './api';
 
 type Props = {
@@ -132,6 +134,8 @@ function listingInput(form: Form): ListingInput {
     provinceCity: provinceCity.trim(),
     wardCommune: wardCommune.trim(),
     streetAddress: streetAddress.trim(),
+    ...(located(form) ? { latitude: form.latitude, longitude: form.longitude } :
+      form.clearLocation ? { clearLocation: true } : {}),
     monthlyRent: Number(rent),
     areaM2: Number(area),
     maxOccupants: Number(occupants),
@@ -235,6 +239,8 @@ export default function OwnerListingsScreen({
   useEffect(() => {
     run(() => load(0));
   }, [load, run]);
+
+  const [picking, setPicking] = useState(false);
 
   function back() {
     if (pending.current) return;
@@ -447,6 +453,24 @@ export default function OwnerListingsScreen({
                 />
               </View>
             ))}
+            {Platform.OS === 'android' && (
+              <View style={styles.field}>
+                <Text style={styles.label}>Vị trí công khai trên bản đồ (tùy chọn)</Text>
+                {located(editor.form) && <Text>{editor.form.latitude}, {editor.form.longitude}</Text>}
+                <Action label={located(editor.form) ? 'Đổi vị trí' : 'Chọn vị trí trên bản đồ'}
+                  plain disabled={busy} onPress={() => setPicking(true)} />
+                {located(editor.form) && <Action label="Gỡ ghim" plain disabled={busy} onPress={() =>
+                  setEditor({ ...editor, form: { ...editor.form, latitude: null, longitude: null, clearLocation: true } })
+                } />}
+                {picking && <RoomMap mode="pick" area={editor.form.provinceCity}
+                  initial={located(editor.form) ? editor.form : undefined}
+                  onClose={() => setPicking(false)}
+                  onChoose={point => {
+                    setEditor({ ...editor, form: { ...editor.form, ...point, clearLocation: false } });
+                    setPicking(false);
+                  }} />}
+              </View>
+            )}
             <View style={styles.field}>
               <Text style={styles.label}>Ảnh phòng</Text>
               <Action
