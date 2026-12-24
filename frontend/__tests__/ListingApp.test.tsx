@@ -15,7 +15,7 @@ import type { Listing } from '../src/listings/types';
 jest.mock('../src/auth/AuthScreen', () => ({ __esModule: true, default: () => null }));
 jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn() }));
 jest.mock('../src/listings/publicApi', () => ({
-  publicListingApi: { list: jest.fn(), detail: jest.fn() },
+  publicListingApi: { list: jest.fn(), detail: jest.fn(), similar: jest.fn() },
 }));
 jest.mock('../src/listings/savedApi', () => ({
   isUnauthorized: (error: { status?: number }) => error.status === 401,
@@ -83,6 +83,7 @@ describe('public listing screens', () => {
 
   beforeEach(() => {
     api.list.mockReset();
+    api.similar.mockReset().mockResolvedValue([]);
     api.detail.mockReset();
     saved.list.mockReset();
     saved.save.mockReset();
@@ -115,6 +116,23 @@ describe('public listing screens', () => {
       tree.root.findByProps({ accessibilityLabel: label }).props.onPress({ stopPropagation: jest.fn() });
     });
   }
+
+  it('opens a suggestion through live detail, keeping the search list intact', async () => {
+    const source = room('a', 'Phòng gốc');
+    const suggestion = room('b', 'Phòng gợi ý');
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValueOnce(source).mockResolvedValueOnce({ ...suggestion, title: 'Giá đã đổi' });
+    api.similar.mockResolvedValueOnce([suggestion]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    await press(suggestion.title);
+    expect(api.detail).toHaveBeenLastCalledWith('b');
+    expect(visibleText(tree)).toContain('Giá đã đổi');
+    expect(visibleText(tree)).not.toContain('Phòng tương tự');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain(source.title);
+    expect(visibleText(tree)).not.toContain('Giá đã đổi');
+  });
 
   it('opens the owner tab directly after signing in from that tab', async () => {
     api.list.mockResolvedValue([]);

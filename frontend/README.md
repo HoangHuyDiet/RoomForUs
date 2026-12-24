@@ -2,6 +2,12 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 # Getting Started
 
+## Gợi ý phòng tương tự (26, tùy chọn)
+
+Mở một tin thật từ Tìm phòng hoặc Đã lưu. Cuối trang chi tiết có tối đa 3 tin PUBLISHED khác cùng tỉnh và phường, ưu tiên giá gần nhất. Nếu không có tin phù hợp hoặc truy vấn lỗi, app ẩn phần gợi ý. Chạm gợi ý để tải lại chi tiết theo ID. Quay lại danh sách để tiếp tục với bộ lọc trước đó.
+
+App dùng API danh sách theo khu vực, đối chiếu tên tỉnh và phường rồi sắp xếp trên thiết bị. Khi API bắt đầu phân trang, cần chuyển xếp hạng sang backend để xét được toàn bộ ứng viên.
+
 ## Kiểm thử mục 22, 23 và 33 trên Android
 
 Dùng backend có migration `20261225-0900-rental-feedback.xml`, tài khoản chủ phòng A, người thuê B, người khác C và tài khoản duyệt D. Trước khi chạy backend, gán `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của D. Dùng tin công khai từ máy chủ.
