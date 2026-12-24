@@ -31,7 +31,9 @@ export const SAMPLE_LISTINGS: Listing[] = [
     streetAddress: '8 Nguyễn Đình Chiểu, Phường 4',
     monthlyRent: 2_800_000,
     areaM2: 22,
-    maxOccupants: 2,
+    maxOccupants: 4,
+    listingType: 'ROOMMATE',
+    availableSlots: 1,
     furnished: false,
     petsAllowed: true,
     photoUrls: [
@@ -50,6 +52,8 @@ export const SAMPLE_LISTINGS: Listing[] = [
     monthlyRent: 4_500_000,
     areaM2: 32,
     maxOccupants: 3,
+    listingType: 'ROOMMATE',
+    availableSlots: 2,
     furnished: true,
     petsAllowed: true,
     photoUrls: [

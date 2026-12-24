@@ -4,6 +4,14 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 ## Kiểm thử danh sách, bộ lọc và chi tiết phòng trên Android
 
+### Tìm theo từ khóa và số chỗ ở ghép
+
+Chạy cùng backend có `q`, `roommateOnly`, `listingType` và `availableSlots` trong [hướng dẫn API](../backend/README.md). Để thử trước khi form chủ tin được tích hợp, dùng tài khoản chủ tin tạo một tin bằng Swagger với `"listingType":"ROOMMATE","maxOccupants":4,"availableSlots":1` cùng các trường bắt buộc khác, rồi chuyển tin sang `PUBLISHED`.
+
+1. Chọn giá và thú cưng, nhập từ khóa chỉ xuất hiện trong tiêu đề rồi nhấn Tìm trên bàn phím. Mở chi tiết và quay lại. Các điều kiện vẫn còn.
+2. Mở bộ lọc, nhập thêm khu vực, chọn **Chỉ tin ở ghép** và 2 người. Phòng 4 người còn 1 chỗ bị loại. Đổi về 1 người để kiểm tra nhãn số chỗ trên thẻ và chi tiết.
+3. Dùng **Tất cả** để xóa điều kiện. Với JSON mẫu, hai tin ở ghép có lần lượt 1 và 2 chỗ còn nhận.
+
 Backend cần chạy ở cổng `8080` và kết nối được PostgreSQL. Đặt `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` theo hướng dẫn trong [backend README](../backend/README.md); dự án backend cần JDK 21. Liquibase tự chạy migration khi ứng dụng khởi động.
 
 Hiện database không tự tạo tin mẫu. Sau khi backend chạy, đăng ký một tài khoản trong app hoặc qua `POST /api/v1/auth/register`, rồi thêm tin thử nghiệm bằng pgAdmin/psql. Với PowerShell, đặt console và psql ở UTF-8 trước khi nhập tiếng Việt:

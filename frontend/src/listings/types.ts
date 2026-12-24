@@ -6,6 +6,8 @@ export type ListingSummary = {
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
+  listingType?: 'RENT' | 'ROOMMATE';
+  availableSlots?: number;
   photoUrls: string[];
 };
 
@@ -17,6 +19,8 @@ export type Listing = ListingSummary & {
 };
 
 export type ListingFilters = {
+  q: string;
+  roommateOnly: boolean;
   area: string;
   minPrice: string;
   maxPrice: string;
@@ -25,6 +29,8 @@ export type ListingFilters = {
 };
 
 export const EMPTY_FILTERS: ListingFilters = {
+  q: '',
+  roommateOnly: false,
   area: '',
   minPrice: '',
   maxPrice: '',
@@ -43,15 +49,20 @@ export function formatPriceInput(value: string): string {
 }
 
 export function filterListings(listings: Listing[], filters: ListingFilters) {
+  const keyword = filters.q.trim().toLocaleLowerCase('vi');
   const area = filters.area.trim().toLocaleLowerCase('vi');
   const minimum = parsePrice(filters.minPrice);
   const maximum = parsePrice(filters.maxPrice);
 
   return listings.filter(listing => {
-    const address = `${listing.provinceCity} ${listing.wardCommune} ${listing.streetAddress}`
-      .toLocaleLowerCase('vi');
+    const address = [listing.provinceCity, listing.wardCommune, listing.streetAddress]
+      .map(part => part.toLocaleLowerCase('vi'));
     return (
-      (!area || address.includes(area)) &&
+      (!keyword || listing.title.toLocaleLowerCase('vi').includes(keyword) ||
+        address.some(part => part.includes(keyword))) &&
+      (!area || address.some(part => part.includes(area))) &&
+      (!filters.roommateOnly || (listing.listingType === 'ROOMMATE' &&
+        (listing.availableSlots ?? 0) >= (filters.occupants ?? 1))) &&
       (minimum === undefined || listing.monthlyRent >= minimum) &&
       (maximum === undefined || listing.monthlyRent <= maximum) &&
       (filters.occupants === null || listing.maxOccupants >= filters.occupants) &&
