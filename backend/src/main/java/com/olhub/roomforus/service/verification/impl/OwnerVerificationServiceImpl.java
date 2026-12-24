@@ -6,6 +6,7 @@ import com.olhub.roomforus.entity.User.VerificationStatus;
 import com.olhub.roomforus.exception.auth.AuthException;
 import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.UserRepository;
+import com.olhub.roomforus.repository.OwnerVerificationRepository;
 import com.olhub.roomforus.service.verification.OwnerVerificationService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -18,12 +19,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OwnerVerificationServiceImpl implements OwnerVerificationService {
     private final UserRepository users;
+    private final OwnerVerificationRepository verifications;
     private final EntityManager entityManager;
     private final String reviewerId;
 
-    public OwnerVerificationServiceImpl(UserRepository users, EntityManager entityManager,
+    public OwnerVerificationServiceImpl(UserRepository users, OwnerVerificationRepository verifications,
+            EntityManager entityManager,
             @Value("${app.owner-verification.reviewer-id:}") String reviewerId) {
         this.users = users;
+        this.verifications = verifications;
         this.entityManager = entityManager;
         this.reviewerId = reviewerId.strip();
     }
@@ -53,7 +57,7 @@ public class OwnerVerificationServiceImpl implements OwnerVerificationService {
     @Transactional(readOnly = true)
     public List<Applicant> pending(UUID reviewer) {
         requireReviewer(reviewer);
-        return users.findTop50ByVerificationStatusOrderByUpdatedAtAscIdAsc(VerificationStatus.PENDING).stream()
+        return verifications.findTop50ByVerificationStatusOrderByUpdatedAtAscIdAsc(VerificationStatus.PENDING).stream()
                 .map(user -> new Applicant(user.getId(), user.getFullName(), user.getVerificationNote())).toList();
     }
 
