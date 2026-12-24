@@ -20,6 +20,8 @@ public record ListingRequest(
         @NotNull @Positive @Digits(integer = 14, fraction = 0) BigDecimal monthlyRent,
         @NotNull @Positive @Digits(integer = 8, fraction = 2) BigDecimal areaM2,
         @NotNull @Positive Integer maxOccupants,
+        Boolean roommateWanted,
+        @Positive Integer availableSpots,
         @NotNull Boolean furnished,
         @NotNull Boolean petsAllowed,
         @NotNull List<@NotNull @Valid Photo> photos) {

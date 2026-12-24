@@ -43,6 +43,8 @@ public class Listing extends AuditEntity {
     @Column(nullable = false)
     private int maxOccupants;
 
+    private Integer availableSpots;
+
     @Column(nullable = false)
     private boolean furnished;
 
