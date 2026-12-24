@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261225-0900-rental-feedback" author="roomforus">
+        <sql><![CDATA[
+            CREATE INDEX rental_contracts_tenant ON rental_contracts(tenant_id, created_at DESC);
+            CREATE TABLE rental_reviews (
+                id UUID PRIMARY KEY,
+                contract_id UUID NOT NULL UNIQUE REFERENCES rental_contracts(id),
+                room_rating INT NOT NULL CHECK (room_rating BETWEEN 1 AND 5),
+                owner_rating INT NOT NULL CHECK (owner_rating BETWEEN 1 AND 5),
+                comment VARCHAR(1000) NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+            CREATE TABLE rental_incidents (
+                id UUID PRIMARY KEY,
+                contract_id UUID NOT NULL REFERENCES rental_contracts(id),
+                description VARCHAR(1000) NOT NULL CHECK (btrim(description) <> ''),
+                status VARCHAR(16) NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW','IN_PROGRESS','RESOLVED')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+            CREATE INDEX incidents_by_contract ON rental_incidents(contract_id, created_at DESC);
+            CREATE TABLE listing_reports (
+                id UUID PRIMARY KEY,
+                listing_id UUID NOT NULL REFERENCES listings(id),
+                reporter_id UUID NOT NULL REFERENCES users(id),
+                reason VARCHAR(20) NOT NULL CHECK (reason IN ('SCAM','WRONG_INFO','UNAVAILABLE','DUPLICATE','OTHER')),
+                description VARCHAR(1000) NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','RESOLVED','DISMISSED')),
+                processed_by UUID REFERENCES users(id),
+                processed_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+            CREATE INDEX reports_pending ON listing_reports(created_at, id) WHERE status='PENDING';
+        ]]></sql>
+        <rollback>
+            <dropTable tableName="listing_reports"/>
+            <dropTable tableName="rental_incidents"/>
+            <dropTable tableName="rental_reviews"/>
+            <dropIndex indexName="rental_contracts_tenant" tableName="rental_contracts"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

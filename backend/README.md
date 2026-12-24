@@ -48,3 +48,23 @@ bash scripts/ci-local.sh
 ```
 
 Các module REST mới dùng namespace `com.olhub.roomforus` và đi theo luồng controller, facade, service, repository.
+
+## Đánh giá, báo cáo tin và sự cố thuê phòng (22, 23, 33)
+
+Liquibase tạo bảng khi khởi động. Các đường dẫn sau dùng tiền tố `/api/v1`. Cần JWT trừ API đọc đánh giá công khai.
+
+| API | Quyền và hành vi |
+| --- | --- |
+| GET /me/rental-contracts | Người thuê xem hợp đồng đã bắt đầu, gồm cả hợp đồng đã kết thúc |
+| POST /rental-contracts/{contract}/reviews | Người thuê gửi `{"roomRating":4,"ownerRating":5,"comment":"Phòng yên tĩnh"}` một lần. Gửi trùng trả 409 |
+| GET /listings/{listing}/reviews | Chỉ tin PUBLISHED. Không trả tên, email, mã người thuê hay hợp đồng |
+| GET /rental-contracts/{contract}/incidents | Chủ phòng và người thuê của hợp đồng xem lịch sử |
+| POST /rental-contracts/{contract}/incidents | Người đang thuê gửi `{"description":"Vòi nước bị rò"}` |
+| PATCH /rental-contracts/{contract}/incidents/{incident} | Chủ phòng gửi `{"status":"IN_PROGRESS"}` rồi `{"status":"RESOLVED"}`. Bỏ bước hoặc gửi lại trạng thái cũ trả 409 |
+| POST /listings/{listing}/reports | Tin PUBLISHED. Gửi `{"reason":"WRONG_INFO","description":"Sai giá"}`. Hỗ trợ SCAM, WRONG_INFO, DUPLICATE, UNAVAILABLE, OTHER. OTHER cần mô tả |
+| GET /listing-reports | Tối đa 50 báo cáo PENDING cũ nhất. Tải lại sau khi xử lý để lấy thêm |
+| PATCH /listing-reports/{report} | Người duyệt gửi `{"status":"RESOLVED"}` hoặc `{"status":"DISMISSED"}`. Lưu mã người xử lý và thời điểm, giữ nguyên trạng thái tin |
+
+Hai API duyệt báo cáo dùng cùng tài khoản với duyệt xác minh chủ nhà. Đặt `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của tài khoản được nhóm giao quyền trước khi khởi động backend. Nếu để trống, không tài khoản nào được xem hoặc cập nhật hàng chờ. Chủ nhà đã xác minh không tự có quyền duyệt.
+
+Chạy `mvn -Dtest=FeedbackFlowTest test` với PostgreSQL kiểm thử riêng. Test có ghi dữ liệu để kiểm tra hai yêu cầu đồng thời và dọn các bản ghi sau từng ca.
