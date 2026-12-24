@@ -91,6 +91,20 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
+    public void changePassword(UUID id, String currentPassword, String newPassword) {
+        if (currentPassword.getBytes(StandardCharsets.UTF_8).length > 72
+                || newPassword.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new BusinessException(ErrorCode.PASSWORD_LENGTH);
+        }
+        User user = users.lockById(id).orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        if (!passwords.matches(currentPassword, user.getPasswordHash())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "auth.current-password-invalid");
+        }
+        user.setPasswordHash(passwords.encode(newPassword));
+    }
+
+    @Override
+    @Transactional
     public UserResponse updatePhone(UUID id, String phone) {
         var user = users.findById(id)
                 .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
