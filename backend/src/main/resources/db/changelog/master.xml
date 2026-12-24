@@ -10,4 +10,5 @@
     <include file="changes/20261201-1700-adopt-uuidv7.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261222-1600-add-user-phone.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261223-0900-add-roommate-spots.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261224-1800-listing-location.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

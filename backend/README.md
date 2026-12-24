@@ -1,5 +1,13 @@
 # Backend RoomForUs
 
+## Vị trí tin phòng (16, 17)
+
+POST và PUT tin nhận cặp số `latitude` (−90 đến 90) và `longitude` (−180 đến 180).
+Ví dụ thêm `"latitude":20.978,"longitude":105.789` vào tin. Vị trí được công khai khi đăng tin.
+Khi sửa tin, bỏ cả hai trường sẽ giữ vị trí cũ. Gửi `"clearLocation":true` và bỏ hai tọa độ để gỡ ghim.
+Danh sách, chi tiết và Tin của tôi trả lại cặp tọa độ. Tin cũ chưa ghim vẫn tìm được.
+Ứng dụng lọc khoảng cách trên thiết bị từ toàn bộ kết quả công khai hiện có. API không cần vị trí của người tìm.
+
 Backend dùng Java 21, Maven Wrapper, Spring Boot 3.3 và PostgreSQL. Đặt JDK 21 cho module Maven trong IntelliJ hoặc đặt `JAVA_HOME` trỏ đến JDK 21 trước khi chạy lệnh.
 
 ## Chạy trên Windows
