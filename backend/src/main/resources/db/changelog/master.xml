@@ -8,5 +8,6 @@
     <include file="changes/20261201-1600-create-saved-listings.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1600-create-viewing-requests.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1700-adopt-uuidv7.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261223-1100-create-rental-contracts.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261222-1600-add-user-phone.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

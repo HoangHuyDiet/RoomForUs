@@ -194,6 +194,38 @@ class ListingFlowTest {
         return json.readTree(result).path("data").path("id").asText();
     }
 
+    @Test
+    void ownerManagesOneActiveRentalContractAndKeepsItsHistory() throws Exception {
+        String owner = bearer();
+        String other = bearer();
+        String listing = createListing(owner, "Phòng thuê", "Hà Nội", 2_000_000, 2, false, List.of());
+        User tenant = new User();
+        tenant.setFullName("Test tenant");
+        tenant.setEmail(UUID.randomUUID() + "@example.test");
+        tenant.setPasswordHash("unused");
+        users.saveAndFlush(tenant);
+        String path = "/api/v1/me/listings/" + listing + "/rental-contracts";
+        String body = json.writeValueAsString(Map.of("tenantEmail", tenant.getEmail(),
+                "startsOn", java.time.LocalDate.now().minusDays(1), "monthlyRent", 2_000_000));
+        http.perform(get(path).header("Authorization", other)).andExpect(status().isNotFound());
+        var response = http.perform(post(path).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.tenantEmail").value(tenant.getEmail()))
+                .andReturn().getResponse().getContentAsString();
+        http.perform(post(path).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+        String ending = path + "/" + json.readTree(response).path("data").path("id").asText() + "/end";
+        http.perform(patch(ending).header("Authorization", other)).andExpect(status().isNotFound());
+        http.perform(patch(ending).header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ENDED"));
+        http.perform(get(path).header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].status").value("ENDED"));
+        http.perform(post(path).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+    }
+
     private String bearer() {
         User user = new User();
         user.setFullName("Test owner");
