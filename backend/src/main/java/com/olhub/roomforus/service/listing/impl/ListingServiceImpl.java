@@ -9,9 +9,11 @@ import com.olhub.roomforus.dto.response.PageResponse;
 import com.olhub.roomforus.entity.Listing;
 import com.olhub.roomforus.entity.Listing.Status;
 import com.olhub.roomforus.entity.ListingPhoto;
+import com.olhub.roomforus.entity.User;
 import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.ListingPhotoRepository;
 import com.olhub.roomforus.repository.ListingRepository;
+import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.service.listing.ListingService;
 import java.math.BigDecimal;
 import java.util.Comparator;
@@ -39,6 +41,7 @@ public class ListingServiceImpl implements ListingService {
     }
     private final ListingRepository listings;
     private final ListingPhotoRepository photos;
+    private final UserRepository users;
 
     @Override
     @Transactional(readOnly = true)
@@ -78,7 +81,9 @@ public class ListingServiceImpl implements ListingService {
         log.info("(findPublished) listing: {}", id);
         var listing = listings.findByIdAndStatus(id, Status.PUBLISHED)
                 .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
-        return response(listing, photos.findByListingIdInOrderBySortOrderAsc(List.of(id)));
+        boolean verified = users.findById(listing.getOwnerId())
+                .filter(user -> user.getVerificationStatus() == User.VerificationStatus.VERIFIED).isPresent();
+        return response(listing, photos.findByListingIdInOrderBySortOrderAsc(List.of(id)), verified);
     }
 
     @Override
@@ -174,6 +179,10 @@ public class ListingServiceImpl implements ListingService {
     }
 
     private ListingResponse response(Listing listing, List<ListingPhoto> images) {
+        return response(listing, images, null);
+    }
+
+    private ListingResponse response(Listing listing, List<ListingPhoto> images, Boolean ownerVerified) {
         return new ListingResponse(listing.getId(), listing.getOwnerId(),
                 listing.getTitle(),
                 listing.getDescription(),
@@ -188,6 +197,7 @@ public class ListingServiceImpl implements ListingService {
                 listing.isFurnished(),
                 listing.isPetsAllowed(),
                 listing.getStatus().name(), listing.getCreatedAt(), listing.getUpdatedAt(),
-                images.stream().map(photo -> new ListingResponse.Photo(photo.getImageUrl(), photo.getSortOrder())).toList());
+                images.stream().map(photo -> new ListingResponse.Photo(photo.getImageUrl(), photo.getSortOrder())).toList(),
+                ownerVerified);
     }
 }
