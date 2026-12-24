@@ -16,6 +16,7 @@ import { authSessionStorage } from './sessionStorage';
 import type { User } from './api';
 import OwnerListingsScreen from '../listings/OwnerListingsScreen';
 import SentViewingRequestsScreen from '../listings/SentViewingRequestsScreen';
+import { OwnerVerificationScreen } from './OwnerVerificationScreen';
 
 type Session = { token: string; user: User };
 
@@ -101,6 +102,7 @@ export default function AuthScreen({
     initialShowSentRequests,
   );
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
+  const [showVerification, setShowVerification] = useState(false);
   const inFlight = useRef(false);
 
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -133,6 +135,7 @@ export default function AuthScreen({
     setShowListings(false);
     setShowSentRequests(false);
     setPhoneDraft(null);
+    setShowVerification(false);
     setRestoreState('ready');
     onSessionTokenChange?.(null);
   }, [onSessionTokenChange]);
@@ -145,6 +148,7 @@ export default function AuthScreen({
         setSession(null);
         setShowListings(false);
         setShowSentRequests(false);
+        setShowVerification(false);
       }
       return;
     }
@@ -345,6 +349,11 @@ export default function AuthScreen({
     );
   }
 
+  if (session && showVerification) {
+    return <OwnerVerificationScreen key={session.token} token={session.token}
+      onBack={() => setShowVerification(false)} onExpired={expireSession} />;
+  }
+
   if (session && showSentRequests) {
     return (
       <SentViewingRequestsScreen
@@ -405,6 +414,7 @@ export default function AuthScreen({
             ) : null}
             <PrimaryAction label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
             <PrimaryAction label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
+            <PrimaryAction label="Xác minh chủ nhà" busy={busy} onPress={() => setShowVerification(true)} />
             {showOwnerEntry ? (
               <PrimaryAction label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
             ) : null}

@@ -17,7 +17,7 @@ public record ListingResponse(
         Integer maxOccupants,
         Boolean furnished,
         Boolean petsAllowed,
-        String status, Instant createdAt, Instant updatedAt, List<Photo> photos) {
+        String status, Instant createdAt, Instant updatedAt, List<Photo> photos, Boolean ownerVerified) {
 
     public record Photo(String imageUrl, int sortOrder) {
     }

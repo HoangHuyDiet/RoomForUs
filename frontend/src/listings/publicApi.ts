@@ -6,6 +6,7 @@ import { parsePrice } from './types';
 type ListingPhoto = { imageUrl: string; sortOrder: number };
 
 type PublicListingResponse = {
+  ownerVerified?: boolean | null;
   id: string;
   title: string;
   description: string;
@@ -23,6 +24,7 @@ type PublicListingResponse = {
 
 function toListing(value: PublicListingResponse): Listing {
   return {
+    ownerVerified: value.ownerVerified ?? undefined,
     id: value.id,
     title: value.title,
     description: value.description,

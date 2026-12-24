@@ -938,6 +938,7 @@ function DetailScreen({
             {listing.petsAllowed && <Text style={styles.tag}>Cho nuôi thú cưng</Text>}
           </View>
           <Text accessibilityRole="header" style={styles.detailTitle}>{listing.title}</Text>
+          {listing.ownerVerified ? <Text style={styles.tag}>Chủ nhà đã xác minh</Text> : null}
           <Text style={styles.detailAddress}>⌖  {listing.streetAddress}, {listing.wardCommune}</Text>
           <View style={styles.detailPriceRow}>
             <Text style={styles.detailPrice}>{money(listing.monthlyRent)}</Text>
