@@ -18,6 +18,7 @@ import OwnerListingsScreen from '../listings/OwnerListingsScreen';
 import SentViewingRequestsScreen from '../listings/SentViewingRequestsScreen';
 import { OwnerVerificationScreen } from './OwnerVerificationScreen';
 import { TenantRentals } from '../feedback/TenantRentals';
+import PaymentHistoryScreen from '../payments/PaymentHistoryScreen';
 
 type Session = { token: string; user: User };
 
@@ -106,6 +107,7 @@ export default function AuthScreen({
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [showVerification, setShowVerification] = useState(false);
   const [showRentals, setShowRentals] = useState(false);
+  const [showPayments, setShowPayments] = useState(false);
   const inFlight = useRef(false);
 
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -141,6 +143,7 @@ export default function AuthScreen({
     setPhoneDraft(null);
     setShowVerification(false);
     setShowRentals(false);
+    setShowPayments(false);
     setRestoreState('ready');
     onSessionTokenChange?.(null);
   }, [onSessionTokenChange]);
@@ -156,6 +159,7 @@ export default function AuthScreen({
         setShowSentRequests(false);
         setShowVerification(false);
         setShowRentals(false);
+        setShowPayments(false);
       }
       return;
     }
@@ -384,6 +388,17 @@ export default function AuthScreen({
     );
   }
 
+  if (session && showPayments) {
+    return (
+      <PaymentHistoryScreen
+        key={session.token}
+        token={session.token}
+        onBack={() => setShowPayments(false)}
+        onExpired={expireSession}
+      />
+    );
+  }
+
   if (session && showRentals) {
     return <TenantRentals key={session.token} token={session.token}
       onBack={() => setShowRentals(false)} onExpired={expireSession} />;
@@ -473,6 +488,7 @@ export default function AuthScreen({
             )}
             <PrimaryAction label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
             <PrimaryAction label="Hợp đồng của tôi" busy={busy} onPress={() => setShowRentals(true)} />
+            <PrimaryAction label="Lịch sử thanh toán" busy={busy} onPress={() => setShowPayments(true)} />
             <PrimaryAction label="Xác minh chủ nhà" busy={busy} onPress={() => setShowVerification(true)} />
             {showOwnerEntry ? (
               <PrimaryAction label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
