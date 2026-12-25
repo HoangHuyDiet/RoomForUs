@@ -38,6 +38,9 @@ public class ViewingRequest extends AuditEntity {
     @Column(nullable = false, length = 16)
     private Status status = Status.PENDING;
 
+    @Column(nullable = false)
+    private boolean ownerPhoneShared = false;
+
     public enum Status {
         PENDING, ACCEPTED, REJECTED, CANCELLED
     }
