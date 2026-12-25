@@ -55,7 +55,7 @@ public class RentalFeedbackService {
                 INSERT INTO rental_reviews(id,contract_id,room_rating,owner_rating,comment) VALUES (?,?,?,?,?)
                 ON CONFLICT (contract_id) DO NOTHING
                 RETURNING room_rating, owner_rating, comment, created_at
-                """).params(UuidV7Generator.generate(), contract, input.roomRating(), input.ownerRating(),
+                """).params(UuidV7Generator.generate(), contract, input.roomRating().intValueExact(), input.ownerRating().intValueExact(),
                         input.comment().strip()).query(Review.class).optional()
                 .orElseThrow(() -> new BusinessException(ErrorCode.ALREADY_REVIEWED));
     }
