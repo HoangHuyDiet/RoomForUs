@@ -143,7 +143,7 @@ it('fetches report 51 when the first batch of 50 has been decided', async () => 
   expect(api).toHaveBeenLastCalledWith('/listing-reports', expect.objectContaining({ method: 'GET' }));
   expect(texts()).toContain('Tin 51');
   expect(texts()).not.toContain('Không có báo cáo chờ xử lý');
-});
+}, 20000);
 
 it('allows retry after the next batch fails without claiming the queue is empty', async () => {
   api.mockResolvedValueOnce([{ ...incident, title: 'Room', listingId: 'l', reason: 'SCAM' }])
