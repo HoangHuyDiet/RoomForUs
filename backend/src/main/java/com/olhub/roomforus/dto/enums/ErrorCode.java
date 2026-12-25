@@ -9,6 +9,9 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum ErrorCode {
     VALIDATION_ERROR(MessageKeyConstant.VALIDATION_ERROR, HttpStatus.BAD_REQUEST),
+    FEEDBACK_NOT_FOUND("feedback.not-found", HttpStatus.NOT_FOUND),
+    ALREADY_REVIEWED("feedback.reviewed", HttpStatus.CONFLICT),
+    RENTAL_INACTIVE("feedback.inactive", HttpStatus.CONFLICT),
     PASSWORD_LENGTH(MessageKeyConstant.PASSWORD_LENGTH, HttpStatus.BAD_REQUEST),
     EMAIL_ALREADY_EXISTS(MessageKeyConstant.EMAIL_ALREADY_EXISTS, HttpStatus.CONFLICT),
     INVALID_CREDENTIALS(MessageKeyConstant.INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED),

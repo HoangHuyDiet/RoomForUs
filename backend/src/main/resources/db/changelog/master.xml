@@ -3,10 +3,14 @@
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
     <include file="changes/20261201-1600-create-users.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261223-1200-add-owner-verification.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1600-create-listings.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1600-create-listing-photos.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1600-create-saved-listings.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1600-create-viewing-requests.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261201-1700-adopt-uuidv7.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261223-1100-create-rental-contracts.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261222-1600-add-user-phone.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261223-0900-add-roommate-spots.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261225-0900-rental-feedback.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

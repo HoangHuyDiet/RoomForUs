@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +29,23 @@ class ListingFlowTest {
     @Autowired private ObjectMapper json;
     @Autowired private UserRepository users;
     @Autowired private JwtService jwt;
+    @Autowired private JdbcTemplate jdbc;
+
+    @Test
+    void dashboardCountsOnlyOwnersListingsWithNoPagination() throws Exception {
+        String owner = bearer();
+        String other = bearer();
+        String area = "Dashboard";
+        createListing(owner, "Bản nháp", area, 2_000_000, 2, false, List.of());
+        createAndPublish(owner, "Tin công khai", area, 2_000_000, 2, false, List.of());
+        createListing(other, "Tin tài khoản khác", area, 2_000_000, 2, false, List.of());
+        http.perform(get("/api/v1/me/owner-dashboard")).andExpect(status().isUnauthorized());
+        http.perform(get("/api/v1/me/owner-dashboard").header("Authorization", owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.drafts").value(1))
+                .andExpect(jsonPath("$.data.published").value(1))
+                .andExpect(jsonPath("$.data.closed").value(0));
+    }
 
     @Test
     void disabledImageStorageReturnsUnavailableToAuthenticatedOwner() throws Exception {
@@ -160,6 +178,107 @@ class ListingFlowTest {
                 .andExpect(jsonPath("$.data[0].photos[0].imageUrl").value(secondPhoto));
     }
 
+    @Test
+    void publishesRoommateSpotsAndRejectsCountsOverCapacity() throws Exception {
+        String owner = bearer();
+        String input = """
+                {"title":"Tìm người ở ghép","description":"Gần trường","provinceCity":"Hà Nội",
+                 "wardCommune":"Cầu Giấy","streetAddress":"2 Đường A","monthlyRent":2200000,
+                 "areaM2":20.5,"maxOccupants":4,"furnished":true,"petsAllowed":false,
+                 "roommateWanted":true,"availableSpots":1,"photos":[]}
+                """;
+        http.perform(post("/api/v1/listings").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input.replace("\"availableSpots\":1", "\"availableSpots\":5")))
+                .andExpect(status().isBadRequest());
+        var created = http.perform(post("/api/v1/listings").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String id = json.readTree(created).path("data").path("id").asText();
+        http.perform(patch("/api/v1/listings/{id}/status", id).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        http.perform(get("/api/v1/listings/{id}", id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roommateWanted").value(true))
+                .andExpect(jsonPath("$.data.availableSpots").value(1));
+    }
+
+    @Test
+    void keywordAndRoommateFiltersRespectPublishedStatusAndRemainingSlots() throws Exception {
+        String owner = bearer();
+        String area = "Linh Trung " + UUID.randomUUID();
+        String path = "/api/v1/listings";
+        String input = json.writeValueAsString(Map.ofEntries(
+                Map.entry("title", "Studio ban công 100%"),
+                Map.entry("description", "Tin ở ghép"),
+                Map.entry("provinceCity", "TP. Hồ Chí Minh"),
+                Map.entry("wardCommune", area),
+                Map.entry("streetAddress", "24 Trần Phú"),
+                Map.entry("monthlyRent", 2_800_000),
+                Map.entry("areaM2", 28),
+                Map.entry("maxOccupants", 4),
+                Map.entry("roommateWanted", true),
+                Map.entry("availableSpots", 1),
+                Map.entry("furnished", true), Map.entry("petsAllowed", true), Map.entry("photos", List.of())));
+        String id = json.readTree(http.perform(post(path).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(input))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString())
+                .path("data").path("id").asText();
+        String regular = createAndPublish(owner, "Studio thường", area, 2_800_000, 4, true, List.of());
+        http.perform(get(path).param("area", area).param("roommateOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path + "/" + regular)).andExpect(jsonPath("$.data.roommateWanted").value(false))
+                .andExpect(jsonPath("$.data.availableSpots").doesNotExist());
+        String detail = path + "/" + id;
+        http.perform(patch(detail + "/status").header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        http.perform(get(detail)).andExpect(jsonPath("$.data.availableSpots").value(1));
+        for (String q : List.of("  STUDIO  ", "Trần Phú", "Linh Trung", "Hồ Chí Minh", "100%")) {
+            http.perform(get(path).param("q", q).param("area", area).param("occupants", "1")
+                            .param("maxPrice", "3000000").param("petsAllowed", "true").param("roommateOnly", "true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].id").value(id))
+                    .andExpect(jsonPath("$.data[0].roommateWanted").value(true))
+                    .andExpect(jsonPath("$.data[0].availableSpots").value(1));
+        }
+        http.perform(get(path).param("area", area).param("roommateOnly", "true").param("occupants", "2"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "%"))
+                .andExpect(jsonPath("$.data.length()").value(1));
+        http.perform(get(path).param("area", area).param("q", "Studio").param("maxPrice", "2700000"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "Studio").param("petsAllowed", "false"))
+                .andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("area", area).param("q", "Không khớp"))
+                .andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void readsExistingSpotsWithoutRepostingTheListing() throws Exception {
+        var user = new User();
+        user.setFullName("Owner");
+        user.setEmail(UUID.randomUUID() + "@example.test");
+        user.setPasswordHash("unused");
+        UUID owner = users.saveAndFlush(user).getId();
+        String title = "Existing " + UUID.randomUUID();
+        // Rows using only the columns already present after #21.
+        jdbc.update("""
+                insert into listings(id,owner_id,title,description,province_city,ward_commune,street_address,
+                    monthly_rent,area_m2,max_occupants,available_spots,furnished,pets_allowed,status,created_at,updated_at)
+                values (?, ?, ?, 'Room', 'HN', 'HD', '1A', 2800000, 25, 4, 1, true, true, 'PUBLISHED', now(), now()),
+                       (?, ?, ?, 'Room', 'HN', 'HD', '1B', 2800000, 25, 4, null, true, true, 'PUBLISHED', now(), now())
+                """, UUID.randomUUID(), owner, title, UUID.randomUUID(), owner, title);
+        String path = "/api/v1/listings";
+        http.perform(get(path).param("q", title).param("roommateOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].availableSpots").value(1))
+                .andExpect(jsonPath("$.data[0].roommateWanted").value(true));
+        http.perform(get(path).param("q", title).param("roommateOnly", "true").param("occupants", "2"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        http.perform(get(path).param("q", title).param("occupants", "2"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
+    }
+
     private String createAndPublish(
             String owner, String title, String ward, int rent, int occupants, boolean pets, List<String> imageUrls)
             throws Exception {
@@ -192,6 +311,38 @@ class ListingFlowTest {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return json.readTree(result).path("data").path("id").asText();
+    }
+
+    @Test
+    void ownerManagesOneActiveRentalContractAndKeepsItsHistory() throws Exception {
+        String owner = bearer();
+        String other = bearer();
+        String listing = createListing(owner, "Phòng thuê", "Hà Nội", 2_000_000, 2, false, List.of());
+        User tenant = new User();
+        tenant.setFullName("Test tenant");
+        tenant.setEmail(UUID.randomUUID() + "@example.test");
+        tenant.setPasswordHash("unused");
+        users.saveAndFlush(tenant);
+        String path = "/api/v1/me/listings/" + listing + "/rental-contracts";
+        String body = json.writeValueAsString(Map.of("tenantEmail", tenant.getEmail(),
+                "startsOn", java.time.LocalDate.now().minusDays(1), "monthlyRent", 2_000_000));
+        http.perform(get(path).header("Authorization", other)).andExpect(status().isNotFound());
+        var response = http.perform(post(path).header("Authorization", owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.tenantEmail").value(tenant.getEmail()))
+                .andReturn().getResponse().getContentAsString();
+        http.perform(post(path).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+        String ending = path + "/" + json.readTree(response).path("data").path("id").asText() + "/end";
+        http.perform(patch(ending).header("Authorization", other)).andExpect(status().isNotFound());
+        http.perform(patch(ending).header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ENDED"));
+        http.perform(get(path).header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].status").value("ENDED"));
+        http.perform(post(path).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
     }
 
     private String bearer() {

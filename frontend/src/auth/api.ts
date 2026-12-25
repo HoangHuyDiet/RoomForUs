@@ -28,6 +28,12 @@ function post<T>(
 }
 
 export const authApi = {
+  changePassword: (token: string, currentPassword: string, newPassword: string) =>
+    request<null>('/auth/me/password', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
   register: (input: Credentials & { fullName: string }) =>
     post<User>('/register', input),
   login: (input: Credentials) => post<LoginResult>('/login', input),

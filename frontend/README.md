@@ -2,7 +2,31 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 # Getting Started
 
+## Gợi ý phòng tương tự (26, tùy chọn)
+
+Mở một tin thật từ Tìm phòng hoặc Đã lưu. Cuối trang chi tiết có tối đa 3 tin PUBLISHED khác cùng tỉnh và phường, ưu tiên giá gần nhất. Nếu không có tin phù hợp hoặc truy vấn lỗi, app ẩn phần gợi ý. Chạm gợi ý để tải lại chi tiết theo ID. Quay lại danh sách để tiếp tục với bộ lọc trước đó.
+
+App dùng API danh sách theo khu vực, đối chiếu tên tỉnh và phường rồi sắp xếp trên thiết bị. Khi API bắt đầu phân trang, cần chuyển xếp hạng sang backend để xét được toàn bộ ứng viên.
+
+## Kiểm thử mục 22, 23 và 33 trên Android
+
+Dùng backend có migration `20261225-0900-rental-feedback.xml`, tài khoản chủ phòng A, người thuê B, người khác C và tài khoản duyệt D. Trước khi chạy backend, gán `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của D. Dùng tin công khai từ máy chủ.
+
+1. A mở **Tin của tôi → Hợp đồng và người thuê**, tạo hợp đồng bằng email của B với ngày bắt đầu hôm nay hoặc sớm hơn.
+2. B vào **Tài khoản → Hợp đồng của tôi → Báo và xem sự cố**, nhập mô tả và gửi. A mở hợp đồng → **Xử lý sự cố → Bắt đầu xử lý → Xác nhận đã xử lý**. Sau mỗi bước, B nhấn **Tải lại** để đối chiếu. C không được xem sự cố này.
+3. A kết thúc hợp đồng. B tải lại, kiểm tra chỉ còn lịch sử sự cố, bấm **Đánh giá phòng và chủ nhà**, chọn hai mức sao và gửi. Mở lại hợp đồng để kiểm tra nhãn **Đã đánh giá**. C mở chi tiết tin → **Xem đánh giá từ người thuê** để đọc nhận xét công khai. Có thể đánh giá ngay trong thời gian đang thuê.
+4. C mở chi tiết → **Báo cáo tin đăng**, chọn lý do, gửi. D vào **Tài khoản → Xác minh chủ nhà → Duyệt báo cáo tin** và chọn **Đánh dấu đã xử lý** hoặc **Bác báo cáo**. Tải lại để kiểm tra báo cáo biến mất khỏi hàng chờ. A, B, C không có quyền duyệt.
+5. Khi thử mất mạng, kiểm tra form giữ nội dung để gửi lại. Luôn dùng tài khoản thử nghiệm và tránh đưa thông tin cá nhân vào nhận xét công khai.
+
 ## Kiểm thử danh sách, bộ lọc và chi tiết phòng trên Android
+
+### Tìm theo từ khóa và số chỗ ở ghép
+
+Chạy cùng backend hỗ trợ `q` và `roommateOnly` trong [hướng dẫn API](../backend/README.md). Tại **Tin của tôi**, tạo tin có tối đa 4 người, bật tìm người ở ghép, nhập 1 chỗ trống rồi đăng công khai. Kiểm tra API trả về `"roommateWanted":true,"availableSpots":1`.
+
+1. Chọn giá và thú cưng, nhập từ khóa chỉ xuất hiện trong tiêu đề rồi nhấn Tìm trên bàn phím. Mở chi tiết và quay lại. Các điều kiện vẫn còn.
+2. Mở bộ lọc, nhập thêm khu vực, chọn **Chỉ tin ở ghép** và 2 người. Phòng 4 người còn 1 chỗ bị loại. Đổi về 1 người để kiểm tra nhãn số chỗ trên thẻ và chi tiết.
+3. Dùng **Tất cả** để xóa điều kiện. Với JSON mẫu, hai tin ở ghép có lần lượt 1 và 2 chỗ còn nhận.
 
 Backend cần chạy ở cổng `8080` và kết nối được PostgreSQL. Đặt `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` theo hướng dẫn trong [backend README](../backend/README.md); dự án backend cần JDK 21. Liquibase tự chạy migration khi ứng dụng khởi động.
 

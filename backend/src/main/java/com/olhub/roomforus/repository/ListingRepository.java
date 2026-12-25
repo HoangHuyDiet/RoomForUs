@@ -17,6 +17,14 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
 
     Page<Listing> findByOwnerId(UUID ownerId, Pageable pageable);
 
+    interface StatusCount {
+        Listing.Status getStatus();
+        long getTotal();
+    }
+
+    @Query("select l.status as status, count(l) as total from Listing l where l.ownerId = :owner group by l.status")
+    List<StatusCount> countStatusesByOwner(@Param("owner") UUID owner);
+
     boolean existsByIdAndStatus(UUID id, Listing.Status status);
 
     Optional<Listing> findByIdAndStatus(UUID id, Listing.Status status);
@@ -26,10 +34,15 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
     @Query("""
             select listing from Listing listing
             where listing.status = com.olhub.roomforus.entity.Listing.Status.PUBLISHED
-              and (:area is null or :area = ''
-                   or lower(listing.provinceCity) like lower(concat('%', :area, '%'))
-                   or lower(listing.wardCommune) like lower(concat('%', :area, '%'))
-                   or lower(listing.streetAddress) like lower(concat('%', :area, '%')))
+              and (:q = '' or locate(lower(:q), lower(listing.title)) > 0
+                   or locate(lower(:q), lower(listing.provinceCity)) > 0
+                   or locate(lower(:q), lower(listing.wardCommune)) > 0
+                   or locate(lower(:q), lower(listing.streetAddress)) > 0)
+              and (:area = '' or locate(lower(:area), lower(listing.provinceCity)) > 0
+                   or locate(lower(:area), lower(listing.wardCommune)) > 0
+                   or locate(lower(:area), lower(listing.streetAddress)) > 0)
+              and (:roommateOnly = false or
+                   listing.availableSpots >= coalesce(:occupants, 1))
               and (:minPrice is null or listing.monthlyRent >= :minPrice)
               and (:maxPrice is null or listing.monthlyRent <= :maxPrice)
               and (:occupants is null or listing.maxOccupants >= :occupants)
@@ -37,6 +50,8 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
             order by listing.createdAt desc, listing.id desc
             """)
     List<Listing> searchPublished(
+            @Param("q") String q,
+            @Param("roommateOnly") boolean roommateOnly,
             @Param("area") String area,
             @Param("minPrice") BigDecimal minPrice,
             @Param("maxPrice") BigDecimal maxPrice,

@@ -15,7 +15,7 @@ import type { Listing } from '../src/listings/types';
 jest.mock('../src/auth/AuthScreen', () => ({ __esModule: true, default: () => null }));
 jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn() }));
 jest.mock('../src/listings/publicApi', () => ({
-  publicListingApi: { list: jest.fn(), detail: jest.fn() },
+  publicListingApi: { list: jest.fn(), detail: jest.fn(), similar: jest.fn() },
 }));
 jest.mock('../src/listings/savedApi', () => ({
   isUnauthorized: (error: { status?: number }) => error.status === 401,
@@ -89,6 +89,7 @@ describe('public listing screens', () => {
 
   beforeEach(() => {
     api.list.mockReset();
+    api.similar.mockReset().mockResolvedValue([]);
     api.detail.mockReset();
     saved.list.mockReset();
     saved.save.mockReset();
@@ -132,6 +133,54 @@ describe('public listing screens', () => {
       tree.root.findByProps({ accessibilityLabel: label }).props.onPress({ stopPropagation: jest.fn() });
     });
   }
+
+  it('keeps the original detail usable if similar listings fail to load', async () => {
+    const source = room('a', 'Phòng gốc');
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValueOnce(source);
+    api.similar.mockRejectedValueOnce(new Error('Mất mạng'));
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    expect(visibleText(tree)).toContain(source.title);
+    expect(visibleText(tree)).toContain('Yêu cầu xem phòng');
+    expect(visibleText(tree)).not.toContain('Phòng tương tự');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain(source.title);
+  });
+
+  it('prevents a viewing request when a suggestion has just closed', async () => {
+    const source = room('a', 'Phòng gốc');
+    const suggestion = room('b', 'Phòng gợi ý');
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValueOnce(source).mockRejectedValueOnce(new ApiError('Closed', 404));
+    api.similar.mockResolvedValueOnce([suggestion]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    await press(suggestion.title);
+    expect(api.detail).toHaveBeenLastCalledWith(suggestion.id);
+    expect(visibleText(tree)).toContain('Tin này không còn khả dụng');
+    expect(visibleText(tree)).not.toContain('Yêu cầu xem phòng');
+    await press('Quay lại danh sách');
+    expect(visibleText(tree)).toContain(source.title);
+    expect(visibleText(tree)).not.toContain(suggestion.title);
+  });
+
+  it('opens a suggestion through live detail, keeping the search list intact', async () => {
+    const source = room('a', 'Phòng gốc');
+    const suggestion = room('b', 'Phòng gợi ý');
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValueOnce(source).mockResolvedValueOnce({ ...suggestion, title: 'Giá đã đổi' });
+    api.similar.mockResolvedValueOnce([suggestion]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    await press(suggestion.title);
+    expect(api.detail).toHaveBeenLastCalledWith('b');
+    expect(visibleText(tree)).toContain('Giá đã đổi');
+    expect(visibleText(tree)).not.toContain('Phòng tương tự');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain(source.title);
+    expect(visibleText(tree)).not.toContain('Giá đã đổi');
+  });
 
   it('opens the owner tab directly after signing in from that tab', async () => {
     api.list.mockResolvedValue([]);
@@ -654,6 +703,66 @@ describe('public listing screens', () => {
     expect(pressableWithText('Áp dụng bộ lọc', tree)!.props.disabled).toBe(false);
     await press('Áp dụng bộ lọc');
     expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the keyword and filters on a title-only match after opening details', async () => {
+    const shared = { ...room('shared', 'Studio yên tĩnh'), monthlyRent: 2800000,
+      maxOccupants: 4, roommateWanted: true, availableSpots: 1, ownerVerified: true, petsAllowed: true };
+    api.list.mockResolvedValue([shared]);
+    api.detail.mockResolvedValue(shared);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Tối đa 3 triệu');
+    await press('Ở ghép');
+    const search = tree.root.findByType(TextInput);
+    act(() => search.props.onChangeText('  Studio  '));
+    await act(async () => search.props.onSubmitEditing());
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      q: 'Studio', area: '', roommateOnly: true, maxPrice: '3000000',
+    }));
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Mở bộ lọc' }).props.onPress());
+    const area = tree.root.findAllByType(TextInput).find(n => n.props.accessibilityLabel === 'Khu vực tìm phòng')!;
+    act(() => area.props.onChangeText('Linh Trung'));
+    await press('1 người');
+    await press('Cho phép nuôi');
+    await press('Áp dụng bộ lọc');
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      q: 'Studio', area: 'Linh Trung', roommateOnly: true, occupants: 1, petsAllowed: true, maxPrice: '3000000',
+    }));
+    expect(visibleText(tree)).toContain('Ở ghép · Còn 1 chỗ');
+    await press(shared.title);
+    expect(visibleText(tree)).toContain('Chủ nhà đã xác minh');
+    expect(visibleText(tree)).toContain('Ở ghép · Còn 1 chỗ');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain(shared.title);
+    expect(tree.root.findByType(TextInput).props.value).toBe('Studio');
+    await press('Tất cả');
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ q: '', area: '', roommateOnly: false }));
+  });
+
+  it('removes a room if its last vacancy is taken while opening the detail', async () => {
+    const shared = { ...room('last-slot', 'Phòng ở ghép'), maxOccupants: 4,
+      roommateWanted: true, availableSpots: 1 };
+    api.list.mockResolvedValue([shared]);
+    api.detail.mockResolvedValue({ ...shared, roommateWanted: false, availableSpots: null });
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Ở ghép');
+    api.list.mockResolvedValue([]);
+    await press(shared.title);
+    expect(visibleText(tree)).not.toContain('Ở ghép · Còn 1 chỗ');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain('Chưa có phòng phù hợp');
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ roommateOnly: true }));
+  });
+
+  it('excludes a four-person sample with one vacancy for two roommates', async () => {
+    api.list.mockRejectedValue(new Error('Offline'));
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Mở bộ lọc' }).props.onPress());
+    await press('Chỉ tin ở ghép');
+    await press('2 người');
+    await press('Áp dụng bộ lọc');
+    expect(visibleText(tree)).toContain('Ở ghép · Còn 2 chỗ');
+    expect(visibleText(tree)).not.toContain('Ở ghép · Còn 1 chỗ');
   });
 
   it('keeps the account tab selected when a quick filter finishes loading', async () => {

@@ -4,13 +4,16 @@ import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.request.ListingRequest;
 import com.olhub.roomforus.dto.request.ListingStatusRequest;
 import com.olhub.roomforus.dto.response.ListingResponse;
+import com.olhub.roomforus.dto.response.OwnerDashboardResponse;
 import com.olhub.roomforus.dto.response.PageResponse;
 import com.olhub.roomforus.entity.Listing;
 import com.olhub.roomforus.entity.Listing.Status;
 import com.olhub.roomforus.entity.ListingPhoto;
+import com.olhub.roomforus.entity.User;
 import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.ListingPhotoRepository;
 import com.olhub.roomforus.repository.ListingRepository;
+import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.service.listing.ListingService;
 import java.math.BigDecimal;
 import java.util.Comparator;
@@ -27,8 +30,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ListingServiceImpl implements ListingService {
+    @Override
+    @Transactional(readOnly = true)
+    public OwnerDashboardResponse ownerDashboard(UUID owner) {
+        var counts = listings.countStatusesByOwner(owner).stream().collect(
+                java.util.stream.Collectors.toMap(ListingRepository.StatusCount::getStatus,
+                        ListingRepository.StatusCount::getTotal));
+        return new OwnerDashboardResponse(counts.getOrDefault(Listing.Status.DRAFT, 0L),
+                counts.getOrDefault(Listing.Status.PUBLISHED, 0L), counts.getOrDefault(Listing.Status.CLOSED, 0L));
+    }
     private final ListingRepository listings;
     private final ListingPhotoRepository photos;
+    private final UserRepository users;
 
     @Override
     @Transactional(readOnly = true)
@@ -46,11 +59,13 @@ public class ListingServiceImpl implements ListingService {
     @Override
     @Transactional(readOnly = true)
     public List<ListingResponse> searchPublished(
-            String area, BigDecimal minPrice, BigDecimal maxPrice, Integer occupants, Boolean petsAllowed) {
-        String normalizedArea = area == null ? null : area.strip();
+            String q, boolean roommateOnly, String area, BigDecimal minPrice, BigDecimal maxPrice,
+            Integer occupants, Boolean petsAllowed) {
+        String keyword = q == null ? "" : q.strip();
+        String normalizedArea = area == null ? "" : area.strip();
         log.info("(searchPublished) area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
                 normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
-        var matches = listings.searchPublished(normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
+        var matches = listings.searchPublished(keyword, roommateOnly, normalizedArea, minPrice, maxPrice, occupants, petsAllowed);
         if (matches.isEmpty()) {
             return List.of();
         }
@@ -68,7 +83,9 @@ public class ListingServiceImpl implements ListingService {
         log.info("(findPublished) listing: {}", id);
         var listing = listings.findByIdAndStatus(id, Status.PUBLISHED)
                 .orElseThrow(() -> new BusinessException(ErrorCode.LISTING_NOT_FOUND));
-        return response(listing, photos.findByListingIdInOrderBySortOrderAsc(List.of(id)));
+        boolean verified = users.findById(listing.getOwnerId())
+                .filter(user -> user.getVerificationStatus() == User.VerificationStatus.VERIFIED).isPresent();
+        return response(listing, photos.findByListingIdInOrderBySortOrderAsc(List.of(id)), verified);
     }
 
     @Override
@@ -135,6 +152,19 @@ public class ListingServiceImpl implements ListingService {
         listing.setMonthlyRent(input.monthlyRent());
         listing.setAreaM2(input.areaM2());
         listing.setMaxOccupants(input.maxOccupants());
+        Integer spots = listing.getAvailableSpots();
+        if (input.roommateWanted() != null) {
+            spots = input.availableSpots();
+            if (input.roommateWanted() != (spots != null)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+        } else if (input.availableSpots() != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        if (spots != null && spots > input.maxOccupants()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        listing.setAvailableSpots(spots);
         listing.setFurnished(input.furnished());
         listing.setPetsAllowed(input.petsAllowed());
     }
@@ -151,6 +181,10 @@ public class ListingServiceImpl implements ListingService {
     }
 
     private ListingResponse response(Listing listing, List<ListingPhoto> images) {
+        return response(listing, images, null);
+    }
+
+    private ListingResponse response(Listing listing, List<ListingPhoto> images, Boolean ownerVerified) {
         return new ListingResponse(listing.getId(), listing.getOwnerId(),
                 listing.getTitle(),
                 listing.getDescription(),
@@ -160,9 +194,12 @@ public class ListingServiceImpl implements ListingService {
                 listing.getMonthlyRent(),
                 listing.getAreaM2(),
                 listing.getMaxOccupants(),
+                listing.getAvailableSpots() != null,
+                listing.getAvailableSpots(),
                 listing.isFurnished(),
                 listing.isPetsAllowed(),
                 listing.getStatus().name(), listing.getCreatedAt(), listing.getUpdatedAt(),
-                images.stream().map(photo -> new ListingResponse.Photo(photo.getImageUrl(), photo.getSortOrder())).toList());
+                images.stream().map(photo -> new ListingResponse.Photo(photo.getImageUrl(), photo.getSortOrder())).toList(),
+                ownerVerified);
     }
 }

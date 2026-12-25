@@ -1,5 +1,14 @@
 # Backend RoomForUs
 
+## Tìm kiếm và lọc ở ghép (07, 21)
+
+`GET /api/v1/listings?q=studio&roommateOnly=true&occupants=2&maxPrice=3000000`
+
+- `q` tìm chuỗi con trong tiêu đề, tỉnh/thành, phường/xã hoặc địa chỉ đường. Không phân biệt hoa thường, có phân biệt dấu. `area` chỉ lọc địa chỉ. Các điều kiện được áp dụng đồng thời trên tin `PUBLISHED`.
+- Khi `roommateOnly=true`, tin phải còn ít nhất `occupants` chỗ (mặc định 1). Nếu tắt, bộ lọc số người xét sức chứa tối đa.
+- Form Tin của tôi gửi `"maxOccupants":4,"roommateWanted":true,"availableSpots":1` cho phòng tối đa 4 người còn 1 chỗ. Nhóm 1 người thấy tin này khi tìm ở ghép, nhóm 2 người bị loại.
+- Dùng trực tiếp cột `available_spots` của #21. Giá trị NULL biểu thị tin không tìm người ở ghép. Tin có sẵn từ #21 không cần cập nhật lại.
+
 Backend dùng Java 21, Maven Wrapper, Spring Boot 3.3 và PostgreSQL. Đặt JDK 21 cho module Maven trong IntelliJ hoặc đặt `JAVA_HOME` trỏ đến JDK 21 trước khi chạy lệnh.
 
 ## Chạy trên Windows
@@ -48,3 +57,23 @@ bash scripts/ci-local.sh
 ```
 
 Các module REST mới dùng namespace `com.olhub.roomforus` và đi theo luồng controller, facade, service, repository.
+
+## Đánh giá, báo cáo tin và sự cố thuê phòng (22, 23, 33)
+
+Liquibase tạo bảng khi khởi động. Các đường dẫn sau dùng tiền tố `/api/v1`. Cần JWT trừ API đọc đánh giá công khai.
+
+| API | Quyền và hành vi |
+| --- | --- |
+| GET /me/rental-contracts | Người thuê xem hợp đồng đã bắt đầu, gồm cả hợp đồng đã kết thúc |
+| POST /rental-contracts/{contract}/reviews | Người thuê gửi `{"roomRating":4,"ownerRating":5,"comment":"Phòng yên tĩnh"}` một lần. Gửi trùng trả 409 |
+| GET /listings/{listing}/reviews | Chỉ tin PUBLISHED. Không trả tên, email, mã người thuê hay hợp đồng |
+| GET /rental-contracts/{contract}/incidents | Chủ phòng và người thuê của hợp đồng xem lịch sử |
+| POST /rental-contracts/{contract}/incidents | Người đang thuê gửi `{"description":"Vòi nước bị rò"}` |
+| PATCH /rental-contracts/{contract}/incidents/{incident} | Chủ phòng gửi `{"status":"IN_PROGRESS"}` rồi `{"status":"RESOLVED"}`. Bỏ bước hoặc gửi lại trạng thái cũ trả 409 |
+| POST /listings/{listing}/reports | Tin PUBLISHED. Gửi `{"reason":"WRONG_INFO","description":"Sai giá"}`. Hỗ trợ SCAM, WRONG_INFO, DUPLICATE, UNAVAILABLE, OTHER. OTHER cần mô tả. Khi cùng tài khoản gửi lại cùng lý do và nội dung cho cùng tin còn báo cáo PENDING, API trả lại mã báo cáo đó (201). |
+| GET /listing-reports | Tối đa 50 báo cáo PENDING cũ nhất. Tải lại sau khi xử lý để lấy thêm |
+| PATCH /listing-reports/{report} | Người duyệt gửi `{"status":"RESOLVED"}` hoặc `{"status":"DISMISSED"}`. Lưu mã người xử lý và thời điểm, giữ nguyên trạng thái tin |
+
+Hai API duyệt báo cáo dùng cùng tài khoản với duyệt xác minh chủ nhà. Đặt `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của tài khoản được nhóm giao quyền trước khi khởi động backend. Nếu để trống, không tài khoản nào được xem hoặc cập nhật hàng chờ. Chủ nhà đã xác minh không tự có quyền duyệt.
+
+Chạy `mvn -Dtest=FeedbackFlowTest test` với PostgreSQL kiểm thử riêng. Test có ghi dữ liệu để kiểm tra hai yêu cầu đồng thời và dọn các bản ghi sau từng ca.

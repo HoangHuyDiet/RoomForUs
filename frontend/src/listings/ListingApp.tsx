@@ -12,11 +12,13 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '../api/client';
 import AuthScreen from '../auth/AuthScreen';
+import { ListingFeedback } from '../feedback/ListingFeedback';
 import { authSessionStorage } from '../auth/sessionStorage';
 import OwnerListingsScreen from './OwnerListingsScreen';
 import { useSavedListings } from './useSavedListings';
 import { ActionButton, colors, RoomImage } from './ListingControls';
 import SavedComparison from './SavedComparison';
+import { SimilarListings } from './SimilarListings';
 import { publicListingApi } from './publicApi';
 import { SAMPLE_LISTINGS } from './sampleListings';
 import MyViewingRequestsScreen from './MyViewingRequestsScreen';
@@ -42,6 +44,12 @@ function money(value: number) {
     return `${Number.isInteger(millions) ? millions.toFixed(0) : millions.toFixed(1).replace('.', ',')} triệu`;
   }
   return `${value.toLocaleString('vi-VN')} đ`;
+}
+
+function availabilityLabel(listing: ListingSummary) {
+  if (!listing.roommateWanted) return 'Còn phòng';
+  if (listing.availableSpots == null) return 'Ở ghép';
+  return listing.availableSpots > 0 ? `Ở ghép · Còn ${listing.availableSpots} chỗ` : 'Ở ghép · Hết chỗ';
 }
 
 function RoomCard({
@@ -80,7 +88,7 @@ function RoomCard({
             )}
           </Pressable>
         ) : null}
-        <View style={styles.photoBadge}><Text style={styles.photoBadgeText}>Còn phòng</Text></View>
+        <View style={styles.photoBadge}><Text style={styles.photoBadgeText}>{availabilityLabel(listing)}</Text></View>
       </View>
       <View style={styles.cardBody}>
         <View style={styles.priceRow}>
@@ -259,6 +267,8 @@ function ListingAppContent() {
 
   const currentFilters = useMemo(() => {
     const active: string[] = [];
+    if (filters.q) active.push(`“${filters.q}”`);
+    if (filters.roommateOnly) active.push('Ở ghép');
     if (filters.area.trim()) active.push(filters.area.trim());
     if (filters.minPrice) active.push(`Từ ${money(Number(filters.minPrice.replace(/\D/g, '')))}`);
     if (filters.maxPrice) active.push(`Đến ${money(Number(filters.maxPrice.replace(/\D/g, '')))}`);
@@ -268,14 +278,25 @@ function ListingAppContent() {
   }, [filters]);
 
   function openFilters() {
-    setDraft({ ...filters, area: searchText || filters.area });
+    setDraft({ ...filters, q: searchText });
     setScreen('filters');
   }
 
+  function togglePriceLimit() {
+    const maxPrice = parsePrice(filters.maxPrice) === 3000000 ? '' : '3000000';
+    const next = { ...filters, q: searchText, maxPrice };
+    if (maxPrice && (parsePrice(filters.minPrice) ?? 0) > 3000000) {
+      setDraft(next);
+      setScreen('filters');
+      return;
+    }
+    applyFilters(next);
+  }
+
   function applyFilters(nextFilters: ListingFilters) {
-    const cleaned = { ...nextFilters, area: nextFilters.area.trim() };
+    const cleaned = { ...nextFilters, q: nextFilters.q.trim(), area: nextFilters.area.trim() };
     setFilters(cleaned);
-    setSearchText(cleaned.area);
+    setSearchText(cleaned.q);
     setScreen('list');
     loadListings(cleaned);
   }
@@ -390,7 +411,10 @@ function ListingAppContent() {
           setNeedsRefresh(true);
         } else {
           setListings(current => current.map(item =>
-            item.id === detail.id ? { ...item, photoUrls: detail.photoUrls } : item,
+            item.id === detail.id ? {
+              ...item, photoUrls: detail.photoUrls,
+              roommateWanted: detail.roommateWanted, availableSpots: detail.availableSpots,
+            } : item,
           ));
         }
       }
@@ -453,9 +477,9 @@ function ListingAppContent() {
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.locationTop}>
-              <View>
+              <View style={styles.flex}>
                 <Text style={styles.eyebrow}>BẠN MUỐN Ở ĐÂU?</Text>
-                <Text style={styles.locationText}>⌖  TP. Hồ Chí Minh</Text>
+                <Text style={styles.locationText} numberOfLines={1}>⌖  {filters.area || 'Tất cả khu vực'}</Text>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -471,14 +495,17 @@ function ListingAppContent() {
             <Text style={styles.heroSub}>Tìm nơi ở phù hợp với bạn và túi tiền.</Text>
 
             <View style={styles.searchRow}>
-              <Text style={styles.searchGlyph}>⌕</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Tìm theo từ khóa"
+                hitSlop={8} onPress={() => applyFilters({ ...filters, q: searchText })}>
+                <Text style={styles.searchGlyph}>⌕</Text>
+              </Pressable>
               <TextInput
-                accessibilityLabel="Tìm khu vực, trường học"
-                placeholder="Khu vực, trường học..."
+                accessibilityLabel="Tìm theo tiêu đề hoặc địa chỉ"
+                placeholder="Tiêu đề hoặc địa chỉ..."
                 placeholderTextColor={colors.muted}
                 value={searchText}
                 onChangeText={setSearchText}
-            onSubmitEditing={() => applyFilters({ ...filters, area: searchText })}
+                onSubmitEditing={() => applyFilters({ ...filters, q: searchText })}
                 returnKeyType="search"
                 style={styles.searchInput}
               />
@@ -490,11 +517,15 @@ function ListingAppContent() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickChips}>
               <Choice
                 label="Tất cả"
-                selected={!filters.area && !filters.minPrice && !filters.maxPrice && filters.occupants === null && filters.petsAllowed === null}
+                selected={currentFilters.length === 0}
                 onPress={() => applyFilters(EMPTY_FILTERS)}
               />
-              <Choice label="Tối đa 3 triệu" selected={filters.maxPrice === '3000000'} onPress={() => applyFilters({ ...EMPTY_FILTERS, maxPrice: '3000000' })} />
-              <Choice label="Cho nuôi thú cưng" selected={filters.petsAllowed === true} onPress={() => applyFilters({ ...EMPTY_FILTERS, petsAllowed: true })} />
+              <Choice label="Ở ghép" selected={filters.roommateOnly}
+                onPress={() => applyFilters({ ...filters, q: searchText, roommateOnly: !filters.roommateOnly })} />
+              <Choice label="Tối đa 3 triệu" selected={parsePrice(filters.maxPrice) === 3000000}
+                onPress={togglePriceLimit} />
+              <Choice label="Cho nuôi thú cưng" selected={filters.petsAllowed === true}
+                onPress={() => applyFilters({ ...filters, q: searchText, petsAllowed: filters.petsAllowed === true ? null : true })} />
             </ScrollView>
 
             <View style={styles.sectionHeading}>
@@ -576,6 +607,10 @@ function ListingAppContent() {
         <DetailScreen
           listing={selectedListing}
           imageIndex={detailImageIndex}
+          onSimilar={pendingDetail && !detailError ? room => openDetail(room, detailReturnScreen) : undefined}
+          feedbackToken={token}
+          onExpired={handleViewingExpired}
+          onSignIn={openAccountTab}
           onImageIndex={setDetailImageIndex}
           onBack={backFromDetail}
           topInset={insets.top}
@@ -621,6 +656,7 @@ function ListingAppContent() {
           savingIds={savingIds}
           onSignIn={openAccountTab}
           onOpen={listing => openDetail(listing, 'saved')}
+          onExpired={handleViewingExpired}
           onUnavailable={removeUnavailable}
           comparing={comparing}
           onCompare={() => setScreen('comparison')}
@@ -720,6 +756,7 @@ function UnavailableListingScreen({
 }
 
 function SavedScreen({
+  onExpired,
   listings,
   loading,
   error,
@@ -744,6 +781,7 @@ function SavedScreen({
   savedIds: Set<string>;
   savingIds: Set<string>;
   onSignIn: () => void;
+  onExpired: () => void;
   onOpen: (listing: ListingSummary) => void;
   onUnavailable: (id: string) => void;
   comparing: boolean;
@@ -769,6 +807,9 @@ function SavedScreen({
             onImageIndex={setImageIndex}
             onBack={back}
             backToComparison
+            feedbackToken={token}
+            onSignIn={onSignIn}
+            onExpired={onExpired}
             topInset={topInset}
             bottomInset={bottomInset}
             loading={false}
@@ -875,6 +916,12 @@ function FilterScreen({
         <Text accessibilityRole="header" style={styles.filterHero}>Thu hẹp tìm kiếm,{ '\n' }tìm đúng nơi mình cần.</Text>
         <Text style={styles.filterIntro}>Chọn những điều quan trọng với bạn.</Text>
 
+        <Text style={styles.formSection}>Từ khóa</Text>
+        <View style={styles.locationInputWrap}>
+          <TextInput accessibilityLabel="Từ khóa tìm phòng" placeholder="Tiêu đề hoặc địa chỉ"
+            placeholderTextColor={colors.muted} value={filters.q}
+            onChangeText={q => update({ q })} style={styles.locationInput} />
+        </View>
         <Text style={styles.formSection}>Khu vực</Text>
         <Text style={styles.fieldCaption}>Tỉnh / Thành phố, quận / huyện, phường / xã</Text>
         <View style={styles.locationInputWrap}>
@@ -899,7 +946,13 @@ function FilterScreen({
           <Text accessibilityRole="alert" style={styles.listOperationError}>Giá tối thiểu không được lớn hơn giá tối đa.</Text>
         ) : <Text style={styles.helperText}>Giá thuê tính theo đồng Việt Nam.</Text>}
 
-        <Text style={styles.formSection}>Số người ở</Text>
+        <Text style={styles.formSection}>Hình thức thuê</Text>
+        <View style={styles.optionsRow}>
+          <Choice label="Tất cả" selected={!filters.roommateOnly} onPress={() => update({ roommateOnly: false })} />
+          <Choice label="Chỉ tin ở ghép" selected={filters.roommateOnly} onPress={() => update({ roommateOnly: true })} />
+        </View>
+        {filters.roommateOnly && <Text style={styles.helperText}>Chỉ hiện phòng còn đủ chỗ cho nhóm của bạn.</Text>}
+        <Text style={styles.formSection}>{filters.roommateOnly ? 'Số người cần ở ghép' : 'Số người ở'}</Text>
         <View style={styles.optionsRow}>
           <Choice label="Bất kỳ" selected={filters.occupants === null} onPress={() => update({ occupants: null })} />
           <Choice label="1 người" selected={filters.occupants === 1} onPress={() => update({ occupants: 1 })} />
@@ -930,6 +983,10 @@ function FilterScreen({
 }
 
 function DetailScreen({
+  onSimilar,
+  feedbackToken,
+  onExpired,
+  onSignIn,
   listing,
   backToComparison = false,
   imageIndex,
@@ -961,6 +1018,10 @@ function DetailScreen({
   showSaveAction: boolean;
   showViewingAction?: boolean;
   backToComparison?: boolean;
+  onSimilar?: (room: Listing) => void;
+  feedbackToken: string | null;
+  onExpired: () => void;
+  onSignIn: () => void;
 }) {
   const photos = listing.photoUrls || [];
   const currentPhoto = photos[imageIndex];
@@ -992,11 +1053,12 @@ function DetailScreen({
 
         <View style={styles.detailContent}>
           <View style={styles.tagsRow}>
-            <Text style={styles.tag}>Còn phòng</Text>
+            <Text style={styles.tag}>{availabilityLabel(listing)}</Text>
             {listing.furnished && <Text style={styles.tag}>Đầy đủ nội thất</Text>}
             {listing.petsAllowed && <Text style={styles.tag}>Cho nuôi thú cưng</Text>}
           </View>
           <Text accessibilityRole="header" style={styles.detailTitle}>{listing.title}</Text>
+          {listing.ownerVerified ? <Text style={styles.tag}>Chủ nhà đã xác minh</Text> : null}
           <Text style={styles.detailAddress}>⌖  {listing.streetAddress}, {listing.wardCommune}</Text>
           <View style={styles.detailPriceRow}>
             <Text style={styles.detailPrice}>{money(listing.monthlyRent)}</Text>
@@ -1025,6 +1087,9 @@ function DetailScreen({
             <Text style={styles.tipMark}>✓</Text>
             <Text style={styles.tipText}>Tin đăng công khai đã được chủ nhà đăng lên RoomForUs.</Text>
           </View>
+          {showSaveAction && !loading && <ListingFeedback key={listing.id + ':' + feedbackToken}
+            listing={listing.id} token={feedbackToken} onExpired={onExpired} onSignIn={onSignIn} />}
+          {onSimilar && !loading && <SimilarListings key={listing.id} room={listing} onOpen={onSimilar} />}
         </View>
       </ScrollView>
       {message ? <Text accessibilityRole="alert" style={[styles.detailNotice, showViewingAction && styles.detailNoticeRaised]}>{message}</Text> : null}

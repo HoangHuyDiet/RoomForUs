@@ -5,6 +5,7 @@ import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.request.ListingRequest;
 import com.olhub.roomforus.dto.request.ListingStatusRequest;
 import com.olhub.roomforus.dto.response.ListingResponse;
+import com.olhub.roomforus.dto.response.OwnerDashboardResponse;
 import com.olhub.roomforus.dto.response.PageResponse;
 import com.olhub.roomforus.dto.response.ResponseGeneral;
 import com.olhub.roomforus.exception.auth.AuthException;
@@ -47,6 +48,8 @@ public class ListingController {
 
     @GetMapping("/listings")
     public ResponseGeneral<List<ListingResponse>> searchPublic(
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "false") boolean roommateOnly,
             @RequestParam(required = false) String area,
             @RequestParam(required = false) @DecimalMin("0.0") BigDecimal minPrice,
             @RequestParam(required = false) @DecimalMin("0.0") BigDecimal maxPrice,
@@ -55,7 +58,7 @@ public class ListingController {
             Locale locale) {
         log.info("(searchPublic) area={}, minPrice={}, maxPrice={}, occupants={}, petsAllowed={}",
                 area, minPrice, maxPrice, occupants, petsAllowed);
-        return ok(listings.searchPublished(area, minPrice, maxPrice, occupants, petsAllowed), locale);
+        return ok(listings.searchPublished(q, roommateOnly, area, minPrice, maxPrice, occupants, petsAllowed), locale);
     }
 
     @GetMapping("/me/listings")
@@ -67,6 +70,11 @@ public class ListingController {
         }
         return ok(listings.findMine(owner(), PageRequest.of(page, size, Sort.by(
                 Sort.Order.desc("createdAt"), Sort.Order.desc("id")))), locale);
+    }
+
+    @GetMapping("/me/owner-dashboard")
+    public ResponseGeneral<OwnerDashboardResponse> ownerDashboard(Locale locale) {
+        return ok(listings.ownerDashboard(owner()), locale);
     }
 
     @PostMapping("/listings")

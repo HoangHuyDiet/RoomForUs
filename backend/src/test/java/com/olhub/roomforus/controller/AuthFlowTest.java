@@ -87,6 +87,28 @@ class AuthFlowTest {
                 .andExpect(jsonPath("$.data.phone").doesNotExist());
     }
 
+    @Test
+    void changesPasswordOnlyWithCurrentPassword() throws Exception {
+        String email = UUID.randomUUID() + "@example.test";
+        register("Người thuê", email);
+        String token = "Bearer " + login(email);
+        String endpoint = AUTH + "/me/password";
+        http.perform(patch(endpoint).header(HttpHeaders.AUTHORIZATION, token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"wrong-password\",\"newPassword\":\"changed-password\"}"))
+                .andExpect(status().isBadRequest());
+        http.perform(patch(endpoint).header(HttpHeaders.AUTHORIZATION, token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("currentPassword", PASSWORD, "newPassword", "changed-password"))))
+                .andExpect(status().isOk());
+        http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
+                .andExpect(status().isUnauthorized());
+        http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email, "password", "changed-password"))))
+                .andExpect(status().isOk());
+    }
+
     private void register(String name, String email) throws Exception {
         http.perform(post(AUTH + "/register").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("fullName", name, "email", email, "password", PASSWORD))))

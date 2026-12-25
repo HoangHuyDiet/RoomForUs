@@ -19,6 +19,8 @@ export type ListingInput = {
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
+  roommateWanted?: boolean;
+  availableSpots?: number | null;
   furnished: boolean;
   petsAllowed: boolean;
   photos: { imageUrl: string; sortOrder: number }[];
