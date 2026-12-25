@@ -11,6 +11,11 @@ public final class MessageKeyConstant {
     public static final String SIGNED_IN = "auth.signed-in";
     public static final String PROFILE_LOADED = "auth.profile-loaded";
     public static final String PHONE_UPDATED = "auth.phone-updated";
+    public static final String RESET_CODE_SENT = "auth.reset-code-sent";
+    public static final String PASSWORD_RESET = "auth.password-reset";
+    public static final String RESET_CODE_INVALID = "auth.reset-code-invalid";
+    public static final String RESET_CODE_EXPIRED = "auth.reset-code-expired";
+    public static final String MAIL_DELIVERY_FAILED = "auth.mail-delivery-failed";
     public static final String LISTING_SUCCESS = "listing.success";
     public static final String LISTING_FORBIDDEN = "listing.forbidden";
     public static final String LISTING_NOT_FOUND = "listing.not-found";

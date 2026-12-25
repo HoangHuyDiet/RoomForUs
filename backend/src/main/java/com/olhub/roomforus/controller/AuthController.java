@@ -2,15 +2,18 @@ package com.olhub.roomforus.controller;
 
 import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
-import com.olhub.roomforus.dto.request.LoginRequest;
 import com.olhub.roomforus.dto.request.ChangePasswordRequest;
+import com.olhub.roomforus.dto.request.ForgotPasswordRequest;
+import com.olhub.roomforus.dto.request.LoginRequest;
 import com.olhub.roomforus.dto.request.RegisterRequest;
+import com.olhub.roomforus.dto.request.ResetPasswordRequest;
 import com.olhub.roomforus.dto.request.UpdatePhoneRequest;
 import com.olhub.roomforus.dto.response.LoginResponse;
 import com.olhub.roomforus.dto.response.ResponseGeneral;
 import com.olhub.roomforus.dto.response.UserResponse;
 import com.olhub.roomforus.exception.auth.AuthException;
 import com.olhub.roomforus.service.auth.AuthService;
+import com.olhub.roomforus.service.auth.PasswordResetService;
 import com.olhub.roomforus.service.message.MessageService;
 import com.olhub.roomforus.utils.SecurityUtils;
 import jakarta.validation.Valid;
@@ -33,7 +36,24 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService auth;
+    private final PasswordResetService passwordReset;
     private final MessageService messages;
+
+    @PostMapping("/forgot-password")
+    public ResponseGeneral<Void> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request, Locale locale) {
+        log.info("(forgotPassword)");
+        passwordReset.requestReset(request.email(), locale);
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.RESET_CODE_SENT, locale), null);
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseGeneral<Void> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request, Locale locale) {
+        log.info("(resetPassword)");
+        passwordReset.resetPassword(request.email(), request.code(), request.newPassword());
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.PASSWORD_RESET, locale), null);
+    }
 
     @PatchMapping("/me/password")
     public ResponseGeneral<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request, Locale locale) {

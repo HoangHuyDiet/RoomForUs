@@ -30,7 +30,10 @@ public enum ErrorCode {
     VIEWING_NOT_PUBLISHED(MessageKeyConstant.VIEWING_NOT_PUBLISHED, HttpStatus.BAD_REQUEST),
     VIEWING_DUPLICATE_REQUEST(MessageKeyConstant.VIEWING_DUPLICATE_REQUEST, HttpStatus.CONFLICT),
     VIEWING_REQUEST_NOT_FOUND(MessageKeyConstant.VIEWING_REQUEST_NOT_FOUND, HttpStatus.NOT_FOUND),
-    LISTING_NOT_OPEN(MessageKeyConstant.LISTING_NOT_OPEN, HttpStatus.CONFLICT);
+    LISTING_NOT_OPEN(MessageKeyConstant.LISTING_NOT_OPEN, HttpStatus.CONFLICT),
+    RESET_CODE_INVALID(MessageKeyConstant.RESET_CODE_INVALID, HttpStatus.BAD_REQUEST),
+    RESET_CODE_EXPIRED(MessageKeyConstant.RESET_CODE_EXPIRED, HttpStatus.BAD_REQUEST),
+    MAIL_DELIVERY_FAILED(MessageKeyConstant.MAIL_DELIVERY_FAILED, HttpStatus.SERVICE_UNAVAILABLE);
 
     private final String messageKey;
     private final HttpStatus status;
