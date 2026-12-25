@@ -1,7 +1,7 @@
 import { request } from '../api/client';
 import { listingImageSource } from './api';
 import type { Listing, ListingFilters } from './types';
-import { parsePrice } from './types';
+import { EMPTY_FILTERS, parsePrice } from './types';
 
 type ListingPhoto = { imageUrl: string; sortOrder: number };
 
@@ -63,6 +63,26 @@ function queryString(filters: ListingFilters) {
 }
 
 export const publicListingApi = {
+  async similar(room: Listing): Promise<Listing[]> {
+    const area = room.wardCommune.trim();
+    if (!area || !room.provinceCity.trim()) return [];
+    const query = queryString({ ...EMPTY_FILTERS, area });
+    const rows = await request<PublicListingResponse[]>(`/listings${query}`);
+    const normalize = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase('vi');
+    const province = normalize(room.provinceCity);
+    const ward = normalize(area);
+    const unique = new Map<string, PublicListingResponse>();
+    for (const item of rows) {
+      if (item.status === 'PUBLISHED' && item.id !== room.id &&
+          normalize(item.provinceCity) === province && normalize(item.wardCommune) === ward) {
+        unique.set(item.id, item);
+      }
+    }
+    const difference = (item: PublicListingResponse) => Math.abs(item.monthlyRent - room.monthlyRent);
+    return [...unique.values()].sort((a, b) => difference(a) - difference(b) || a.id.localeCompare(b.id))
+      .slice(0, 3).map(toListing);
+  },
+
   async list(filters: ListingFilters): Promise<Listing[]> {
     const response = await request<PublicListingResponse[]>(`/listings${queryString(filters)}`);
     return response.map(toListing);

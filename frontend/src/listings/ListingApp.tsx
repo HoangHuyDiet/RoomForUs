@@ -18,6 +18,7 @@ import OwnerListingsScreen from './OwnerListingsScreen';
 import { useSavedListings } from './useSavedListings';
 import { ActionButton, colors, RoomImage } from './ListingControls';
 import SavedComparison from './SavedComparison';
+import { SimilarListings } from './SimilarListings';
 import { publicListingApi } from './publicApi';
 import { SAMPLE_LISTINGS } from './sampleListings';
 import ViewingRequestScreen from './ViewingRequestScreen';
@@ -573,6 +574,7 @@ function ListingAppContent() {
         <DetailScreen
           listing={selectedListing}
           imageIndex={detailImageIndex}
+          onSimilar={pendingDetail && !detailError ? room => openDetail(room, detailReturnScreen) : undefined}
           feedbackToken={token}
           onExpired={handleViewingExpired}
           onSignIn={openAccountTab}
@@ -922,6 +924,7 @@ function FilterScreen({
 }
 
 function DetailScreen({
+  onSimilar,
   feedbackToken,
   onExpired,
   onSignIn,
@@ -956,6 +959,7 @@ function DetailScreen({
   showSaveAction: boolean;
   showViewingAction?: boolean;
   backToComparison?: boolean;
+  onSimilar?: (room: Listing) => void;
   feedbackToken: string | null;
   onExpired: () => void;
   onSignIn: () => void;
@@ -1026,6 +1030,7 @@ function DetailScreen({
           </View>
           {showSaveAction && !loading && <ListingFeedback key={listing.id + ':' + feedbackToken}
             listing={listing.id} token={feedbackToken} onExpired={onExpired} onSignIn={onSignIn} />}
+          {onSimilar && !loading && <SimilarListings key={listing.id} room={listing} onOpen={onSimilar} />}
         </View>
       </ScrollView>
       {message ? <Text accessibilityRole="alert" style={[styles.detailNotice, showViewingAction && styles.detailNoticeRaised]}>{message}</Text> : null}
