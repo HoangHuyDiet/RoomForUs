@@ -29,7 +29,8 @@ public enum ErrorCode {
     VIEWING_SELF_REQUEST(MessageKeyConstant.VIEWING_SELF_REQUEST, HttpStatus.FORBIDDEN),
     VIEWING_NOT_PUBLISHED(MessageKeyConstant.VIEWING_NOT_PUBLISHED, HttpStatus.BAD_REQUEST),
     VIEWING_DUPLICATE_REQUEST(MessageKeyConstant.VIEWING_DUPLICATE_REQUEST, HttpStatus.CONFLICT),
-    VIEWING_REQUEST_NOT_FOUND(MessageKeyConstant.VIEWING_REQUEST_NOT_FOUND, HttpStatus.NOT_FOUND);
+    VIEWING_REQUEST_NOT_FOUND(MessageKeyConstant.VIEWING_REQUEST_NOT_FOUND, HttpStatus.NOT_FOUND),
+    LISTING_NOT_OPEN(MessageKeyConstant.LISTING_NOT_OPEN, HttpStatus.CONFLICT);
 
     private final String messageKey;
     private final HttpStatus status;

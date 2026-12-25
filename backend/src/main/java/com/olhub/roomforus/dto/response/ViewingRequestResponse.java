@@ -15,5 +15,6 @@ public record ViewingRequestResponse(
     Instant createdAt,
     Instant updatedAt,
     String listingTitle,
-    String listingStatus
+    String listingStatus,
+    String requesterName
 ) {}

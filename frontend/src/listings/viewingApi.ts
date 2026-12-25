@@ -6,6 +6,10 @@ export type ViewingRequestStatus =
   | 'ACCEPTED'
   | 'REJECTED'
   | 'CANCELLED';
+export type ViewingRequestActionStatus = Exclude<
+  ViewingRequestStatus,
+  'PENDING'
+>;
 
 export type ViewingRequestInput = {
   preferredAt: string;
@@ -23,6 +27,7 @@ export type ViewingRequest = ViewingRequestInput & {
   updatedAt?: string;
   listingTitle?: string | null;
   listingStatus?: ListingStatus | null;
+  requesterName?: string | null;
 };
 
 export type ViewingRequestPage = {
@@ -47,9 +52,29 @@ export const viewingApi = {
     request<ViewingRequestPage>('/me/viewing-requests?page=' + page, {
       headers: { Authorization: 'Bearer ' + token },
     }),
+  forListing: (token: string, listingId: string, page: number) =>
+    request<ViewingRequestPage>(
+      '/listings/' + listingId + '/viewing-requests?page=' + page,
+      {
+        headers: { Authorization: 'Bearer ' + token },
+      },
+    ),
   cancel: (token: string, requestId: string) =>
     request<ViewingRequest>('/me/viewing-requests/' + requestId + '/cancel', {
       method: 'PATCH',
       headers: { Authorization: 'Bearer ' + token },
+    }),
+  updateStatus: (
+    token: string,
+    requestId: string,
+    status: ViewingRequestActionStatus,
+  ) =>
+    request<ViewingRequest>('/viewing-requests/' + requestId + '/status', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + token,
+      },
+      body: JSON.stringify({ status }),
     }),
 };

@@ -20,6 +20,7 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import { listingApi, listingImageSource } from './api';
 import { OwnerDashboard } from './OwnerDashboard';
 import type { Listing, ListingInput, ListingStatus } from './api';
+import ReceivedViewingRequestsScreen from './ReceivedViewingRequestsScreen';
 import { RentalContractsScreen } from './RentalContractsScreen';
 
 type Props = {
@@ -174,6 +175,7 @@ export default function OwnerListingsScreen({
     copying?: boolean;
     form: Form;
   } | null>(null);
+  const [requestsListing, setRequestsListing] = useState<Listing | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [uploadError, setUploadError] = useState('');
@@ -257,6 +259,7 @@ export default function OwnerListingsScreen({
   }
 
   useEffect(() => {
+    if (requestsListing) return;
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
@@ -409,6 +412,17 @@ export default function OwnerListingsScreen({
     } else {
       change();
     }
+  }
+
+  if (requestsListing) {
+    return (
+      <ReceivedViewingRequestsScreen
+        token={token}
+        listing={requestsListing}
+        onBack={() => setRequestsListing(null)}
+        onExpired={onExpired}
+      />
+    );
   }
 
   if (showDashboard) {
@@ -605,6 +619,14 @@ export default function OwnerListingsScreen({
                         }
                       />
                     </>
+                  ) : null}
+                  {listing.status !== 'DRAFT' ? (
+                    <Action
+                      label="Yêu cầu nhận được"
+                      plain
+                      disabled={busy}
+                      onPress={() => setRequestsListing(listing)}
+                    />
                   ) : null}
                 </View>
               </View>

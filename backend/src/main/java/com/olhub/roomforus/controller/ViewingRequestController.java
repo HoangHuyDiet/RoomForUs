@@ -3,6 +3,7 @@ package com.olhub.roomforus.controller;
 import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.request.ViewingRequestRequest;
+import com.olhub.roomforus.dto.request.ViewingRequestStatusRequest;
 import com.olhub.roomforus.dto.response.PageResponse;
 import com.olhub.roomforus.dto.response.ResponseGeneral;
 import com.olhub.roomforus.dto.response.ViewingRequestResponse;
@@ -59,6 +60,17 @@ public class ViewingRequestController {
         return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.VIEWING_LOADED, locale), data);
     }
 
+    @GetMapping("/listings/{listingId}/viewing-requests")
+    public ResponseGeneral<PageResponse<ViewingRequestResponse>> forListing(
+            @PathVariable UUID listingId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            Locale locale) {
+        log.info("(forListing) listing: {}, page: {}, size: {}", listingId, page, size);
+        var data = viewingRequests.findForListing(currentUser(), listingId, pageRequest(page, size));
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.VIEWING_LOADED, locale), data);
+    }
+
     @PatchMapping("/me/viewing-requests/{id}/cancel")
     public ResponseGeneral<ViewingRequestResponse> cancel(
             @PathVariable UUID id,
@@ -66,6 +78,16 @@ public class ViewingRequestController {
         log.info("(cancel) request: {}", id);
         var data = viewingRequests.cancel(currentUser(), id);
         return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.VIEWING_CANCELLED, locale), data);
+    }
+
+    @PatchMapping("/viewing-requests/{requestId}/status")
+    public ResponseGeneral<ViewingRequestResponse> changeStatus(
+            @PathVariable UUID requestId,
+            @Valid @RequestBody ViewingRequestStatusRequest input,
+            Locale locale) {
+        log.info("(changeStatus) request: {}, status: {}", requestId, input.status());
+        var data = viewingRequests.changeStatus(currentUser(), requestId, input.status());
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.VIEWING_STATUS_UPDATED, locale), data);
     }
 
     private UUID currentUser() {

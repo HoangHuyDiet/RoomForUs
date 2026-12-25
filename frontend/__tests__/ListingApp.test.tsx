@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Text, TextInput } from 'react-native';
+import { Alert, Image, Text, TextInput } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { ApiError } from '../src/api/client';
@@ -22,7 +22,13 @@ jest.mock('../src/listings/savedApi', () => ({
   savedListingApi: { list: jest.fn(), save: jest.fn(), remove: jest.fn() },
 }));
 jest.mock('../src/listings/viewingApi', () => ({
-  viewingApi: { create: jest.fn() },
+  viewingApi: {
+    create: jest.fn(),
+    mine: jest.fn(),
+    forListing: jest.fn(),
+    cancel: jest.fn(),
+    updateStatus: jest.fn(),
+  },
 }));
 jest.mock('../src/auth/sessionStorage', () => ({
   authSessionStorage: {
@@ -90,6 +96,17 @@ describe('public listing screens', () => {
     saved.remove.mockReset();
     jest.mocked(launchImageLibrary).mockReset();
     viewing.create.mockReset();
+    viewing.mine.mockReset();
+    viewing.forListing.mockReset();
+    viewing.cancel.mockReset();
+    viewing.updateStatus.mockReset();
+    viewing.mine.mockResolvedValue({
+      items: [],
+      page: 0,
+      size: 20,
+      totalElements: 0,
+      totalPages: 0,
+    });
     storage.getToken.mockReset();
     storage.saveToken.mockReset();
     storage.clear.mockReset();
@@ -963,6 +980,105 @@ describe('public listing screens', () => {
     expect(tree.root.findByType(AuthScreen)).toBeDefined();
   });
 
+  it('shows sign-in prompt on Yêu cầu tab when logged out and opens requests after sign-in', async () => {
+    api.list.mockResolvedValue([]);
+    viewing.mine.mockResolvedValueOnce({
+      items: [],
+      page: 0,
+      size: 20,
+      totalElements: 0,
+      totalPages: 0,
+    });
+
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Yêu cầu');
+    expect(visibleText(tree)).toContain('Đăng nhập để xem yêu cầu của bạn');
+
+    await press('Đăng nhập');
+    const auth = tree.root.findByType(AuthScreen);
+    expect(auth.props.externalNotice).toBe('Đăng nhập để xem yêu cầu của bạn.');
+
+    await act(async () => {
+      auth.props.onSessionTokenChange('token-req');
+    });
+    expect(viewing.mine).toHaveBeenCalledWith('token-req', 0);
+    expect(visibleText(tree)).toContain('Yêu cầu của tôi');
+    expect(visibleText(tree)).toContain('Bạn chưa gửi yêu cầu xem phòng nào.');
+  });
+
+  it('reloads updated status and cancels a pending request from Yêu cầu tab', async () => {
+    const alertSpy = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) => {
+        buttons?.[1]?.onPress?.();
+      });
+    const acceptedCandidate = {
+      id: 'req-1',
+      listingId: 'listing-1',
+      listingTitle: 'Phòng gần trường',
+      listingStatus: 'PUBLISHED' as const,
+      requesterId: 'user-1',
+      requesterName: 'An',
+      preferredAt: '2027-01-15T09:00:00Z',
+      occupantCount: 1,
+      hasPets: false,
+      note: 'Xem sáng',
+      status: 'PENDING' as const,
+      createdAt: '2026-12-21T10:00:00Z',
+      updatedAt: '2026-12-21T10:00:00Z',
+    };
+    const cancelCandidate = {
+      ...acceptedCandidate,
+      id: 'req-2',
+      listingId: 'listing-2',
+      listingTitle: 'Studio ban công',
+      note: '',
+    };
+    storage.getToken.mockResolvedValue('token-seeker');
+    api.list.mockResolvedValue([]);
+    viewing.mine
+      .mockResolvedValueOnce({
+        items: [acceptedCandidate],
+        page: 0,
+        size: 20,
+        totalElements: 1,
+        totalPages: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [{ ...acceptedCandidate, status: 'ACCEPTED' }, cancelCandidate],
+        page: 0,
+        size: 20,
+        totalElements: 2,
+        totalPages: 1,
+      });
+    viewing.updateStatus.mockResolvedValueOnce({
+      ...cancelCandidate,
+      status: 'CANCELLED',
+    });
+
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Yêu cầu');
+      expect(visibleText(tree)).toContain('Phòng gần trường');
+      expect(visibleText(tree)).toContain('Đang chờ');
+
+      await press('Làm mới');
+      expect(viewing.mine).toHaveBeenCalledTimes(2);
+      expect(visibleText(tree)).toContain('Đã chấp nhận');
+      expect(visibleText(tree)).toContain('Studio ban công');
+
+      await press('Hủy yêu cầu');
+      expect(viewing.updateStatus).toHaveBeenCalledWith(
+        'token-seeker',
+        'req-2',
+        'CANCELLED',
+      );
+      expect(visibleText(tree)).toContain('Đã hủy');
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
   it('opens Yêu cầu đã gửi in Tài khoản from viewing confirmation and resets the flag after consuming', async () => {
     const listing = room('room-sent-link', 'Phòng mở yêu cầu đã gửi');
     storage.getToken.mockResolvedValue('session-token');
@@ -999,5 +1115,74 @@ describe('public listing screens', () => {
     await press('Tìm phòng');
     await press('Tài khoản');
     expect(tree.root.findByType(AuthScreen).props.initialShowSentRequests).toBe(false);
+  });
+
+  it('deduplicates overlapping pages on Xem thêm and ignores cancel alert confirmation after unmount', async () => {
+    let confirmCancel: (() => void) | undefined;
+    const alertSpy = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) => {
+        const handler = buttons?.[1]?.onPress;
+        confirmCancel = handler ? () => handler() : undefined;
+      });
+    const req1 = {
+      id: 'req-dup-1',
+      listingId: 'listing-1',
+      listingTitle: 'Phòng trang một',
+      listingStatus: 'PUBLISHED' as const,
+      requesterId: 'user-1',
+      requesterName: 'An',
+      preferredAt: '2027-01-15T09:00:00Z',
+      occupantCount: 1,
+      hasPets: false,
+      note: '',
+      status: 'PENDING' as const,
+      createdAt: '2026-12-21T10:00:00Z',
+      updatedAt: '2026-12-21T10:00:00Z',
+    };
+    const req2 = {
+      ...req1,
+      id: 'req-dup-2',
+      listingId: 'listing-2',
+      listingTitle: 'Phòng trang hai',
+    };
+    storage.getToken.mockResolvedValue('token-seeker');
+    api.list.mockResolvedValue([]);
+    viewing.mine
+      .mockResolvedValueOnce({
+        items: [req1],
+        page: 0,
+        size: 20,
+        totalElements: 2,
+        totalPages: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [req1, req2],
+        page: 1,
+        size: 20,
+        totalElements: 2,
+        totalPages: 2,
+      });
+
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Yêu cầu');
+      await press('Xem thêm');
+
+      const titles = tree.root
+        .findAllByType(Text)
+        .map(node => String(node.props.children));
+      expect(titles.filter(text => text === req1.listingTitle)).toHaveLength(1);
+      expect(titles.filter(text => text === req2.listingTitle)).toHaveLength(1);
+
+      act(() => { pressableWithText('Hủy yêu cầu', tree)!.props.onPress(); });
+      expect(confirmCancel).toBeDefined();
+
+      await press('Tìm phòng');
+      await act(async () => { confirmCancel?.(); });
+      expect(viewing.updateStatus).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+    }
   });
 });

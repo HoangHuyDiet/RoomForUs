@@ -18,6 +18,8 @@ public interface ViewingRequestRepository extends JpaRepository<ViewingRequest, 
 
     Page<ViewingRequest> findByRequesterId(UUID requesterId, Pageable pageable);
 
+    Page<ViewingRequest> findByListingId(UUID listingId, Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select request from ViewingRequest request where request.id = :id")
     Optional<ViewingRequest> lockById(@Param("id") UUID id);
