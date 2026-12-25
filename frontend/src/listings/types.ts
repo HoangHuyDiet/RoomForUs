@@ -10,10 +10,13 @@ export type ListingSummary = {
 };
 
 export type Listing = ListingSummary & {
+  ownerVerified?: boolean;
   description: string;
   streetAddress: string;
   furnished: boolean;
   petsAllowed: boolean;
+  roommateWanted?: boolean;
+  availableSpots?: number | null;
 };
 
 export type ListingFilters = {

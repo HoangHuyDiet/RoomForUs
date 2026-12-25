@@ -7,6 +7,7 @@ import com.olhub.roomforus.dto.response.UserResponse;
 import java.util.UUID;
 
 public interface AuthService {
+    void changePassword(UUID id, String currentPassword, String newPassword);
 
     UserResponse register(RegisterRequest request);
 

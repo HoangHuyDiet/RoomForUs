@@ -17,6 +17,14 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
 
     Page<Listing> findByOwnerId(UUID ownerId, Pageable pageable);
 
+    interface StatusCount {
+        Listing.Status getStatus();
+        long getTotal();
+    }
+
+    @Query("select l.status as status, count(l) as total from Listing l where l.ownerId = :owner group by l.status")
+    List<StatusCount> countStatusesByOwner(@Param("owner") UUID owner);
+
     boolean existsByIdAndStatus(UUID id, Listing.Status status);
 
     Optional<Listing> findByIdAndStatus(UUID id, Listing.Status status);
@@ -34,8 +42,7 @@ public interface ListingRepository extends JpaRepository<Listing, UUID> {
                    or locate(lower(:area), lower(listing.wardCommune)) > 0
                    or locate(lower(:area), lower(listing.streetAddress)) > 0)
               and (:roommateOnly = false or
-                   (listing.listingType = com.olhub.roomforus.entity.Listing.Type.ROOMMATE
-                    and listing.availableSlots >= coalesce(:occupants, 1)))
+                   listing.availableSpots >= coalesce(:occupants, 1))
               and (:minPrice is null or listing.monthlyRent >= :minPrice)
               and (:maxPrice is null or listing.monthlyRent <= :maxPrice)
               and (:occupants is null or listing.maxOccupants >= :occupants)

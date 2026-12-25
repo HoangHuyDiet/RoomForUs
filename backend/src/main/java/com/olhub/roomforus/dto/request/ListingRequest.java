@@ -1,6 +1,5 @@
 package com.olhub.roomforus.dto.request;
 
-import com.olhub.roomforus.entity.Listing;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -21,8 +20,8 @@ public record ListingRequest(
         @NotNull @Positive @Digits(integer = 14, fraction = 0) BigDecimal monthlyRent,
         @NotNull @Positive @Digits(integer = 8, fraction = 2) BigDecimal areaM2,
         @NotNull @Positive Integer maxOccupants,
-        Listing.Type listingType,
-        @PositiveOrZero Integer availableSlots,
+        Boolean roommateWanted,
+        @Positive Integer availableSpots,
         @NotNull Boolean furnished,
         @NotNull Boolean petsAllowed,
         @NotNull List<@NotNull @Valid Photo> photos) {

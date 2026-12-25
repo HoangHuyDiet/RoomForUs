@@ -18,7 +18,9 @@ import { ApiError } from '../api/client';
 import { authApi } from '../auth/api';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { listingApi, listingImageSource } from './api';
+import { OwnerDashboard } from './OwnerDashboard';
 import type { Listing, ListingInput, ListingStatus } from './api';
+import { RentalContractsScreen } from './RentalContractsScreen';
 
 type Props = {
   token: string;
@@ -28,11 +30,13 @@ type Props = {
 };
 type Form = Omit<
   ListingInput,
-  'monthlyRent' | 'areaM2' | 'maxOccupants' | 'photos'
+  'monthlyRent' | 'areaM2' | 'maxOccupants' | 'photos' | 'roommateWanted' | 'availableSpots'
 > & {
   monthlyRent: string;
   areaM2: string;
   maxOccupants: string;
+  roommateWanted: boolean;
+  availableSpots: string;
   photos: string[];
 };
 const fields = [
@@ -54,6 +58,8 @@ const empty: Form = {
   monthlyRent: '',
   areaM2: '',
   maxOccupants: '',
+  roommateWanted: false,
+  availableSpots: '',
   furnished: false,
   petsAllowed: false,
   photos: [],
@@ -118,6 +124,10 @@ function listingInput(form: Form): ListingInput {
   ) {
     throw new Error('Số người tối đa phải là số nguyên dương hợp lệ.');
   }
+  const spots = Number(form.availableSpots);
+  if (form.roommateWanted && (!/^\d+$/.test(form.availableSpots) || spots < 1 || spots > Number(occupants))) {
+    throw new Error('Số chỗ còn nhận phải từ 1 đến số người ở tối đa.');
+  }
   return {
     title: title.trim(),
     description: description.trim(),
@@ -127,6 +137,8 @@ function listingInput(form: Form): ListingInput {
     monthlyRent: Number(rent),
     areaM2: Number(area),
     maxOccupants: Number(occupants),
+    roommateWanted: form.roommateWanted,
+    availableSpots: form.roommateWanted ? spots : null,
     furnished: form.furnished,
     petsAllowed: form.petsAllowed,
     photos: form.photos.map((imageUrl, sortOrder) => ({ imageUrl, sortOrder })),
@@ -154,7 +166,9 @@ export default function OwnerListingsScreen({
   onPublicListingsChanged,
 }: Props) {
   const [items, setItems] = useState<Listing[]>([]);
+  const [showDashboard, setShowDashboard] = useState(false);
   const [nextPage, setNextPage] = useState<number | null>(null);
+  const [contractListing, setContractListing] = useState<Listing | null>(null);
   const [editor, setEditor] = useState<{
     id?: string;
     copying?: boolean;
@@ -228,9 +242,15 @@ export default function OwnerListingsScreen({
 
   function back() {
     if (pending.current) return;
+    if (showDashboard) {
+      setShowDashboard(false);
+      return;
+    }
     if (editor) {
       setEditor(null);
       setError('');
+    } else if (contractListing) {
+      setContractListing(null);
     } else {
       onBack();
     }
@@ -247,6 +267,11 @@ export default function OwnerListingsScreen({
     return () => subscription.remove();
   });
 
+  if (contractListing) {
+    return <RentalContractsScreen key={contractListing.id} listing={contractListing}
+      token={token} onBack={() => setContractListing(null)} onExpired={onExpired} />;
+  }
+
   function open(listing?: Listing, copying = false) {
     setError('');
     setUploadError('');
@@ -262,6 +287,8 @@ export default function OwnerListingsScreen({
         monthlyRent: String(listing.monthlyRent),
         areaM2: String(listing.areaM2),
         maxOccupants: String(listing.maxOccupants),
+        roommateWanted: listing.roommateWanted ?? false,
+        availableSpots: listing.availableSpots?.toString() ?? '',
         photos: [...listing.photos]
           .sort((first, second) => first.sortOrder - second.sortOrder)
           .map(photo => photo.imageUrl),
@@ -384,6 +411,10 @@ export default function OwnerListingsScreen({
     }
   }
 
+  if (showDashboard) {
+    return <OwnerDashboard key={token} token={token} onBack={() => setShowDashboard(false)} />;
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -470,6 +501,28 @@ export default function OwnerListingsScreen({
               ))}
             </View>
             <View style={styles.toggle}>
+              <Text style={styles.label}>Tìm người ở ghép</Text>
+              <Switch
+                accessibilityLabel="Tìm người ở ghép"
+                disabled={busy}
+                value={editor.form.roommateWanted}
+                onValueChange={value => updateField('roommateWanted', value)}
+              />
+            </View>
+            {editor.form.roommateWanted ? (
+              <View style={styles.field}>
+                <Text style={styles.label}>Số chỗ còn nhận</Text>
+                <TextInput
+                  accessibilityLabel="Số chỗ còn nhận"
+                  editable={!busy}
+                  keyboardType="number-pad"
+                  value={editor.form.availableSpots}
+                  onChangeText={value => updateField('availableSpots', value)}
+                  style={styles.input}
+                />
+              </View>
+            ) : null}
+            <View style={styles.toggle}>
               <Text style={styles.label}>Có nội thất</Text>
               <Switch
                 accessibilityLabel="Có nội thất"
@@ -503,6 +556,7 @@ export default function OwnerListingsScreen({
             {!busy && !error && items.length === 0 ? (
               <Text style={styles.muted}>Bạn chưa có tin phòng nào.</Text>
             ) : null}
+            <Action label="Tổng quan cho thuê" plain disabled={busy} onPress={() => setShowDashboard(true)} />
             {items.map(listing => (
               <View key={listing.id} style={styles.card}>
                 <Text style={styles.badge}>{labels[listing.status]}</Text>
@@ -520,6 +574,7 @@ export default function OwnerListingsScreen({
                 <Text style={styles.muted}>
                   {listing.wardCommune}, {listing.provinceCity}
                 </Text>
+                <Action label="Hợp đồng và người thuê" plain disabled={busy} onPress={() => setContractListing(listing)} />
                 <View style={styles.actions}>
                   <Action
                     label="Sao chép tin"
