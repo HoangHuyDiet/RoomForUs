@@ -66,12 +66,17 @@ export function ReportQueue({ token, onExpired }: Session) {
   const path = '/listing-reports';
   const { run, items, setItems, error, busy, reload } = useItems<Report>(path, token, onExpired);
   const [notice, setNotice] = useState('');
-  function decide(item: Report, status: 'RESOLVED' | 'DISMISSED') {
+  async function decide(item: Report, status: 'RESOLVED' | 'DISMISSED') {
     setNotice('');
-    run(path + '/' + item.id, () => {
-      setItems(old => old?.filter(row => row.id !== item.id) ?? null);
+    let loadNext = false;
+    await run(path + '/' + item.id, () => {
+      const remaining = items?.filter(row => row.id !== item.id) ?? [];
+      loadNext = remaining.length === 0;
+      // Only an empty GET response confirms the entire queue is empty.
+      setItems(loadNext ? null : remaining);
       setNotice((status === 'RESOLVED' ? 'Đã xử lý · ' : 'Đã bác báo cáo · ') + item.title);
     }, 'PATCH', { status });
+    if (loadNext) await reload();
   }
   return <View style={s.stack}>
     <Text style={s.name}>Báo cáo tin chờ xử lý</Text>

@@ -86,7 +86,9 @@ export function Incidents({ token, onExpired, onBack, contract, title, owner, ac
 }
 
 export function TenantRentals({ token, onBack, onExpired }: Screen) {
-  const { items, setItems, busy, error, reload } = useItems<Rental>('/me/rental-contracts', token, onExpired);
+  const { items, busy, error, reload } = useItems<Rental>('/me/rental-contracts', token, onExpired);
+  // A successful review is final, even if an earlier refresh finishes later.
+  const [submitted, setSubmitted] = useState<string[]>([]);
   const [selected, select] = useState<Rental | null>(null);
   const [rating, setRating] = useState('');
   useBack(onBack);
@@ -103,9 +105,9 @@ export function TenantRentals({ token, onBack, onExpired }: Screen) {
       <Text style={s.name}>{item.title}</Text>
       <Text style={s.text}>Từ {item.startsOn}</Text>
       <ActionButton label={item.active ? 'Báo và xem sự cố' : 'Lịch sử sự cố'} secondary onPress={() => select(item)} />
-      {item.reviewed ? <Text style={s.badge}>Đã đánh giá</Text> : rating === item.id ?
+      {item.reviewed || submitted.includes(item.id) ? <Text style={s.badge}>Đã đánh giá</Text> : rating === item.id ?
         <Rating contract={item.id} token={token} onExpired={onExpired} onDone={() => {
-          setItems(previous => previous?.map(row => row.id === item.id ? { ...row, reviewed: true } : row) ?? null);
+          setSubmitted(previous => [...previous, item.id]);
           setRating('');
         }} /> :
         <ActionButton label="Đánh giá phòng và chủ nhà" onPress={() => setRating(item.id)} />}

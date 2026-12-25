@@ -2,7 +2,7 @@ import React from 'react';
 import { Text, TextInput } from 'react-native';
 import Renderer, { act } from 'react-test-renderer';
 import { ApiError, request } from '../src/api/client';
-import { ListingFeedback } from '../src/feedback/ListingFeedback';
+import { ListingFeedback, ReportQueue } from '../src/feedback/ListingFeedback';
 import { Incidents, TenantRentals } from '../src/feedback/TenantRentals';
 import { OwnerVerificationScreen } from '../src/auth/OwnerVerificationScreen';
 
@@ -111,15 +111,63 @@ it('sends a reason to the selected listing and prevents duplicate taps', async (
   expect(texts()).toContain('Chờ xử lý');
 });
 
+it('keeps the submitted review when an earlier refresh returns reviewed=false', async () => {
+  let finish!: (rows: (typeof contract)[]) => void;
+  api.mockResolvedValueOnce([contract])
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({});
+  await render(<TenantRentals {...session} />);
+  await tap('Đánh giá phòng và chủ nhà');
+  await tap('Phòng 4 sao');
+  await tap('Chủ nhà 5 sao');
+  await tap('Tải lại');
+  await tap('Gửi đánh giá');
+  expect(texts()).toContain('Đã đánh giá');
+  await act(async () => { finish([{ ...contract, active: false }]); });
+  expect(texts()).toContain('Đã kết thúc');
+  expect(texts()).toContain('Đã đánh giá');
+  expect(button('Đánh giá phòng và chủ nhà')).toBeUndefined();
+});
+
+it('fetches report 51 when the first batch of 50 has been decided', async () => {
+  const reports = Array.from({ length: 51 }, (_, i) => ({
+    ...incident, id: String(i + 1), title: 'Tin ' + (i + 1), listingId: 'l', reason: 'SCAM',
+  }));
+  api.mockResolvedValueOnce(reports.slice(0, 50));
+  for (let i = 0; i < 50; i++) api.mockResolvedValueOnce({ status: 'RESOLVED' });
+  api.mockResolvedValueOnce(reports.slice(50));
+  await render(<ReportQueue {...session} />);
+  expect(texts()).not.toContain('Tin 51');
+  for (let i = 0; i < 50; i++) await tap('Đánh dấu đã xử lý');
+  expect(api).toHaveBeenCalledTimes(52);
+  expect(api).toHaveBeenLastCalledWith('/listing-reports', expect.objectContaining({ method: 'GET' }));
+  expect(texts()).toContain('Tin 51');
+  expect(texts()).not.toContain('Không có báo cáo chờ xử lý');
+});
+
+it('allows retry after the next batch fails without claiming the queue is empty', async () => {
+  api.mockResolvedValueOnce([{ ...incident, title: 'Room', listingId: 'l', reason: 'SCAM' }])
+    .mockResolvedValueOnce({ status: 'DISMISSED' })
+    .mockRejectedValueOnce(new Error('Mất mạng'))
+    .mockResolvedValueOnce([]);
+  await render(<ReportQueue {...session} />);
+  await tap('Bác báo cáo');
+  expect(texts()).toContain('Mất mạng');
+  expect(texts()).not.toContain('Không có báo cáo chờ xử lý');
+  expect(button('Bác báo cáo')).toBeUndefined();
+  await tap('Tải lại');
+  expect(texts()).toContain('Không có báo cáo chờ xử lý');
+});
+
 it('opens the queue for the reviewer and removes a decided report', async () => {
   api.mockResolvedValueOnce({ reviewer: true }).mockResolvedValueOnce([])
     .mockResolvedValueOnce([{ ...incident, title: 'Room', listingId: 'l', reason: 'SCAM' }])
-    .mockResolvedValueOnce({ status: 'DISMISSED' });
+    .mockResolvedValueOnce({ status: 'DISMISSED' }).mockResolvedValueOnce([]);
   await render(<OwnerVerificationScreen {...session} />);
   await tap('Duyệt báo cáo tin');
   expect(texts()).toContain('Nghi lừa đảo');
   await tap('Bác báo cáo');
-  expect(api).toHaveBeenLastCalledWith('/listing-reports/i',
+  expect(api).toHaveBeenCalledWith('/listing-reports/i',
     expect.objectContaining({ method: 'PATCH', body: '{"status":"DISMISSED"}' }));
   expect(texts()).toContain('Không có báo cáo chờ xử lý');
 });
