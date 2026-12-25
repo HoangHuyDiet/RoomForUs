@@ -61,7 +61,7 @@ Liquibase tạo bảng khi khởi động. Các đường dẫn sau dùng tiền
 | GET /rental-contracts/{contract}/incidents | Chủ phòng và người thuê của hợp đồng xem lịch sử |
 | POST /rental-contracts/{contract}/incidents | Người đang thuê gửi `{"description":"Vòi nước bị rò"}` |
 | PATCH /rental-contracts/{contract}/incidents/{incident} | Chủ phòng gửi `{"status":"IN_PROGRESS"}` rồi `{"status":"RESOLVED"}`. Bỏ bước hoặc gửi lại trạng thái cũ trả 409 |
-| POST /listings/{listing}/reports | Tin PUBLISHED. Gửi `{"reason":"WRONG_INFO","description":"Sai giá"}`. Hỗ trợ SCAM, WRONG_INFO, DUPLICATE, UNAVAILABLE, OTHER. OTHER cần mô tả |
+| POST /listings/{listing}/reports | Tin PUBLISHED. Gửi `{"reason":"WRONG_INFO","description":"Sai giá"}`. Hỗ trợ SCAM, WRONG_INFO, DUPLICATE, UNAVAILABLE, OTHER. OTHER cần mô tả. Khi cùng tài khoản gửi lại cùng lý do và nội dung cho cùng tin còn báo cáo PENDING, API trả lại mã báo cáo đó (201). |
 | GET /listing-reports | Tối đa 50 báo cáo PENDING cũ nhất. Tải lại sau khi xử lý để lấy thêm |
 | PATCH /listing-reports/{report} | Người duyệt gửi `{"status":"RESOLVED"}` hoặc `{"status":"DISMISSED"}`. Lưu mã người xử lý và thời điểm, giữ nguyên trạng thái tin |
 

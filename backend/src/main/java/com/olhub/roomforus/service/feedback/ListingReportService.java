@@ -30,10 +30,20 @@ public class ListingReportService {
         if ("OTHER".equals(input.reason()) && input.description().isBlank()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
+        String description = input.description().strip();
+        // The listing lock serializes retries even when the first response was lost.
+        var pending = db.sql("""
+                SELECT id, status FROM listing_reports
+                WHERE listing_id=? AND reporter_id=? AND reason=? AND description=? AND status='PENDING'
+                ORDER BY created_at, id LIMIT 1
+                """).params(listing, actor, input.reason(), description).query(Receipt.class).optional();
+        if (pending.isPresent()) {
+            return pending.get();
+        }
         return db.sql("""
                 INSERT INTO listing_reports(id, listing_id, reporter_id, reason, description)
                 VALUES (?,?,?,?,?) RETURNING id, status
-                """).params(UuidV7Generator.generate(), listing, actor, input.reason(), input.description().strip())
+                """).params(UuidV7Generator.generate(), listing, actor, input.reason(), description)
                 .query(Receipt.class).single();
     }
 
