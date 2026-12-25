@@ -98,6 +98,16 @@ class FeedbackFlowTest {
     }
 
     @Test
+    void decimalRatingsDoNotConsumeTheTenantsReview() throws Exception {
+        String path = rental + "/reviews";
+        call(post(path), tenant, rating.replace(":4,", ":5.9,")).andExpect(status().isBadRequest());
+        call(post(path), tenant, rating.replace(":5,", ":4.5,")).andExpect(status().isBadRequest());
+        assertThat(db.queryForObject("select count(*) from rental_reviews where contract_id=?", Integer.class, contract))
+                .isZero();
+        call(post(path), tenant, rating).andExpect(status().isCreated());
+    }
+
+    @Test
     void concurrentReviewsHaveOneWinner() throws Exception {
         var gate = new CyclicBarrier(2);
         Callable<Integer> submit = () -> {
@@ -132,6 +142,20 @@ class FeedbackFlowTest {
         call(get(path), tenant, "").andExpect(jsonPath("$.data[0].status").value("RESOLVED"));
         db.update("update rental_contracts set ended_at=now() where id=?", contract);
         call(post(path), tenant, leak).andExpect(status().isConflict());
+    }
+
+    @Test
+    void retriesReuseOnlyTheSamePendingReport() throws Exception {
+        String path = room + "/reports";
+        String body = "{\"reason\":\"SCAM\",\"description\":\"Deposit\"}";
+        String id = createdId(call(post(path), tenant, body));
+        assertThat(createdId(call(post(path), tenant, body))).isEqualTo(id);
+        assertThat(db.queryForObject("select count(*) from listing_reports where listing_id=?", Integer.class, listing))
+                .isOne();
+        assertThat(createdId(call(post(path), other, body))).isNotEqualTo(id);
+        assertThat(createdId(call(post(path), tenant, body.replace("Deposit", "New details")))).isNotEqualTo(id);
+        call(patch(queue + "/" + id), MODERATOR, "{\"status\":\"RESOLVED\"}").andExpect(status().isOk());
+        assertThat(createdId(call(post(path), tenant, body))).isNotEqualTo(id);
     }
 
     @Test
