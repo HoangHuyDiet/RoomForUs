@@ -117,6 +117,37 @@ describe('public listing screens', () => {
     });
   }
 
+  it('keeps the original detail usable if similar listings fail to load', async () => {
+    const source = room('a', 'Phòng gốc');
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValueOnce(source);
+    api.similar.mockRejectedValueOnce(new Error('Mất mạng'));
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    expect(visibleText(tree)).toContain(source.title);
+    expect(visibleText(tree)).toContain('Yêu cầu xem phòng');
+    expect(visibleText(tree)).not.toContain('Phòng tương tự');
+    await press('‹  Quay lại danh sách');
+    expect(visibleText(tree)).toContain(source.title);
+  });
+
+  it('prevents a viewing request when a suggestion has just closed', async () => {
+    const source = room('a', 'Phòng gốc');
+    const suggestion = room('b', 'Phòng gợi ý');
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValueOnce(source).mockRejectedValueOnce(new ApiError('Closed', 404));
+    api.similar.mockResolvedValueOnce([suggestion]);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    await press(suggestion.title);
+    expect(api.detail).toHaveBeenLastCalledWith(suggestion.id);
+    expect(visibleText(tree)).toContain('Tin này không còn khả dụng');
+    expect(visibleText(tree)).not.toContain('Yêu cầu xem phòng');
+    await press('Quay lại danh sách');
+    expect(visibleText(tree)).toContain(source.title);
+    expect(visibleText(tree)).not.toContain(suggestion.title);
+  });
+
   it('opens a suggestion through live detail, keeping the search list intact', async () => {
     const source = room('a', 'Phòng gốc');
     const suggestion = room('b', 'Phòng gợi ý');
