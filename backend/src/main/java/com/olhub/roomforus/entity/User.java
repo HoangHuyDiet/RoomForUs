@@ -2,6 +2,8 @@ package com.olhub.roomforus.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
@@ -11,6 +13,15 @@ import lombok.Setter;
 @Entity
 @Table(name = "users")
 public class User extends AuditEntity {
+
+    public enum VerificationStatus { PENDING, VERIFIED, REJECTED }
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 16)
+    private VerificationStatus verificationStatus;
+
+    @Column(length = 500)
+    private String verificationNote;
 
     @Column(nullable = false, length = 150)
     private String fullName;

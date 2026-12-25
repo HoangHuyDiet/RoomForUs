@@ -6,7 +6,7 @@ This is a new [**React Native**](https://reactnative.dev) project, bootstrapped 
 
 ### Tìm theo từ khóa và số chỗ ở ghép
 
-Chạy cùng backend có `q`, `roommateOnly`, `listingType` và `availableSlots` trong [hướng dẫn API](../backend/README.md). Để thử trước khi form chủ tin được tích hợp, dùng tài khoản chủ tin tạo một tin bằng Swagger với `"listingType":"ROOMMATE","maxOccupants":4,"availableSlots":1` cùng các trường bắt buộc khác, rồi chuyển tin sang `PUBLISHED`.
+Chạy cùng backend hỗ trợ `q` và `roommateOnly` trong [hướng dẫn API](../backend/README.md). Tại **Tin của tôi**, tạo tin có tối đa 4 người, bật tìm người ở ghép, nhập 1 chỗ trống rồi đăng công khai. Kiểm tra API trả về `"roommateWanted":true,"availableSpots":1`.
 
 1. Chọn giá và thú cưng, nhập từ khóa chỉ xuất hiện trong tiêu đề rồi nhấn Tìm trên bàn phím. Mở chi tiết và quay lại. Các điều kiện vẫn còn.
 2. Mở bộ lọc, nhập thêm khu vực, chọn **Chỉ tin ở ghép** và 2 người. Phòng 4 người còn 1 chỗ bị loại. Đổi về 1 người để kiểm tra nhãn số chỗ trên thẻ và chi tiết.

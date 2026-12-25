@@ -6,6 +6,7 @@ import { parsePrice } from './types';
 type ListingPhoto = { imageUrl: string; sortOrder: number };
 
 type PublicListingResponse = {
+  ownerVerified?: boolean | null;
   id: string;
   title: string;
   description: string;
@@ -15,8 +16,8 @@ type PublicListingResponse = {
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
-  listingType?: Listing['listingType'];
-  availableSlots?: number;
+  roommateWanted?: boolean;
+  availableSpots?: number | null;
   furnished: boolean;
   petsAllowed: boolean;
   status: 'DRAFT' | 'PUBLISHED' | 'CLOSED';
@@ -25,6 +26,7 @@ type PublicListingResponse = {
 
 function toListing(value: PublicListingResponse): Listing {
   return {
+    ownerVerified: value.ownerVerified ?? undefined,
     id: value.id,
     title: value.title,
     description: value.description,
@@ -34,8 +36,8 @@ function toListing(value: PublicListingResponse): Listing {
     monthlyRent: value.monthlyRent,
     areaM2: value.areaM2,
     maxOccupants: value.maxOccupants,
-    listingType: value.listingType,
-    availableSlots: value.availableSlots,
+    roommateWanted: value.roommateWanted,
+    availableSpots: value.availableSpots,
     furnished: Boolean(value.furnished),
     petsAllowed: Boolean(value.petsAllowed),
     photoUrls: [...(value.photos ?? [])]

@@ -6,12 +6,13 @@ export type ListingSummary = {
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
-  listingType?: 'RENT' | 'ROOMMATE';
-  availableSlots?: number;
+  roommateWanted?: boolean;
+  availableSpots?: number | null;
   photoUrls: string[];
 };
 
 export type Listing = ListingSummary & {
+  ownerVerified?: boolean;
   description: string;
   streetAddress: string;
   furnished: boolean;
@@ -61,8 +62,8 @@ export function filterListings(listings: Listing[], filters: ListingFilters) {
       (!keyword || listing.title.toLocaleLowerCase('vi').includes(keyword) ||
         address.some(part => part.includes(keyword))) &&
       (!area || address.some(part => part.includes(area))) &&
-      (!filters.roommateOnly || (listing.listingType === 'ROOMMATE' &&
-        (listing.availableSlots ?? 0) >= (filters.occupants ?? 1))) &&
+      (!filters.roommateOnly || (listing.roommateWanted &&
+        (listing.availableSpots ?? 0) >= (filters.occupants ?? 1))) &&
       (minimum === undefined || listing.monthlyRent >= minimum) &&
       (maximum === undefined || listing.monthlyRent <= maximum) &&
       (filters.occupants === null || listing.maxOccupants >= filters.occupants) &&

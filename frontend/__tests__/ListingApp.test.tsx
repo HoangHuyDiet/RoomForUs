@@ -641,7 +641,7 @@ describe('public listing screens', () => {
 
   it('keeps the keyword and filters on a title-only match after opening details', async () => {
     const shared = { ...room('shared', 'Studio yên tĩnh'), monthlyRent: 2800000,
-      maxOccupants: 4, listingType: 'ROOMMATE' as const, availableSlots: 1, petsAllowed: true };
+      maxOccupants: 4, roommateWanted: true, availableSpots: 1, ownerVerified: true, petsAllowed: true };
     api.list.mockResolvedValue([shared]);
     api.detail.mockResolvedValue(shared);
     await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
@@ -664,6 +664,7 @@ describe('public listing screens', () => {
     }));
     expect(visibleText(tree)).toContain('Ở ghép · Còn 1 chỗ');
     await press(shared.title);
+    expect(visibleText(tree)).toContain('Chủ nhà đã xác minh');
     expect(visibleText(tree)).toContain('Ở ghép · Còn 1 chỗ');
     await press('‹  Quay lại danh sách');
     expect(visibleText(tree)).toContain(shared.title);
@@ -674,14 +675,14 @@ describe('public listing screens', () => {
 
   it('removes a room if its last vacancy is taken while opening the detail', async () => {
     const shared = { ...room('last-slot', 'Phòng ở ghép'), maxOccupants: 4,
-      listingType: 'ROOMMATE' as const, availableSlots: 1 };
+      roommateWanted: true, availableSpots: 1 };
     api.list.mockResolvedValue([shared]);
-    api.detail.mockResolvedValue({ ...shared, availableSlots: 0 });
+    api.detail.mockResolvedValue({ ...shared, roommateWanted: false, availableSpots: null });
     await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
     await press('Ở ghép');
     api.list.mockResolvedValue([]);
     await press(shared.title);
-    expect(visibleText(tree)).toContain('Ở ghép · Hết chỗ');
+    expect(visibleText(tree)).not.toContain('Ở ghép · Còn 1 chỗ');
     await press('‹  Quay lại danh sách');
     expect(visibleText(tree)).toContain('Chưa có phòng phù hợp');
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ roommateOnly: true }));

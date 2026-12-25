@@ -16,6 +16,7 @@ import { authSessionStorage } from './sessionStorage';
 import type { User } from './api';
 import OwnerListingsScreen from '../listings/OwnerListingsScreen';
 import SentViewingRequestsScreen from '../listings/SentViewingRequestsScreen';
+import { OwnerVerificationScreen } from './OwnerVerificationScreen';
 
 type Session = { token: string; user: User };
 
@@ -95,12 +96,14 @@ export default function AuthScreen({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [passwordChange, setPasswordChange] = useState<{ current: string; next: string; repeat: string } | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
   const [showSentRequests, setShowSentRequests] = useState(
     initialShowSentRequests,
   );
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
+  const [showVerification, setShowVerification] = useState(false);
   const inFlight = useRef(false);
 
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -130,9 +133,11 @@ export default function AuthScreen({
     if (!mounted.current) return;
     authSessionStorage.clear().catch(() => undefined);
     setSession(null);
+    setPasswordChange(null);
     setShowListings(false);
     setShowSentRequests(false);
     setPhoneDraft(null);
+    setShowVerification(false);
     setRestoreState('ready');
     onSessionTokenChange?.(null);
   }, [onSessionTokenChange]);
@@ -143,8 +148,10 @@ export default function AuthScreen({
         inFlight.current = false;
         setBusy(false);
         setSession(null);
+        setPasswordChange(null);
         setShowListings(false);
         setShowSentRequests(false);
+        setShowVerification(false);
       }
       return;
     }
@@ -277,6 +284,34 @@ export default function AuthScreen({
     refreshProfile(phone);
   }
 
+  async function savePassword() {
+    if (!session || !passwordChange || inFlight.current) return;
+    setNotice('');
+    setError('');
+    if (!passwordChange.current || passwordChange.next.trim().length < 8
+        || passwordChange.next !== passwordChange.repeat) {
+      setError('Nhập mật khẩu hiện tại và xác nhận mật khẩu mới có ít nhất 8 ký tự.');
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await authApi.changePassword(session.token, passwordChange.current, passwordChange.next);
+      if (activeSession.current !== session) return;
+      setPasswordChange(null);
+      setNotice('Đã đổi mật khẩu.');
+    } catch (failure) {
+      if (activeSession.current !== session) return;
+      if (failure instanceof AuthApiError && failure.status === 401) clearSession();
+      setError(failure instanceof Error ? failure.message : 'Vui lòng thử lại.');
+    } finally {
+      if (activeSession.current === session) {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
   function signOut() {
     clearSession();
     setEmail('');
@@ -345,6 +380,11 @@ export default function AuthScreen({
     );
   }
 
+  if (session && showVerification) {
+    return <OwnerVerificationScreen key={session.token} token={session.token}
+      onBack={() => setShowVerification(false)} onExpired={expireSession} />;
+  }
+
   if (session && showSentRequests) {
     return (
       <SentViewingRequestsScreen
@@ -404,7 +444,26 @@ export default function AuthScreen({
               <PrimaryAction label="Lưu số điện thoại" busy={busy} onPress={savePhone} />
             ) : null}
             <PrimaryAction label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
+            {passwordChange ? (
+              <>
+                <Field label="Mật khẩu hiện tại" value={passwordChange.current}
+                  onChangeText={current => setPasswordChange({ ...passwordChange, current })}
+                  secureTextEntry autoCapitalize="none" autoComplete="current-password" editable={!busy} />
+                <Field label="Mật khẩu mới" value={passwordChange.next}
+                  onChangeText={next => setPasswordChange({ ...passwordChange, next })}
+                  secureTextEntry autoCapitalize="none" autoComplete="new-password" editable={!busy} />
+                <Field label="Xác nhận mật khẩu mới" value={passwordChange.repeat}
+                  onChangeText={repeat => setPasswordChange({ ...passwordChange, repeat })}
+                  secureTextEntry autoCapitalize="none" editable={!busy} />
+                <PrimaryAction label="Lưu mật khẩu mới" busy={busy} onPress={savePassword} />
+                <PrimaryAction label="Hủy đổi mật khẩu" busy={busy} onPress={() => setPasswordChange(null)} />
+              </>
+            ) : (
+              <PrimaryAction label="Đổi mật khẩu" busy={busy}
+                onPress={() => setPasswordChange({ current: '', next: '', repeat: '' })} />
+            )}
             <PrimaryAction label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
+            <PrimaryAction label="Xác minh chủ nhà" busy={busy} onPress={() => setShowVerification(true)} />
             {showOwnerEntry ? (
               <PrimaryAction label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
             ) : null}

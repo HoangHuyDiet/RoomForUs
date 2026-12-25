@@ -44,9 +44,9 @@ function money(value: number) {
 }
 
 function availabilityLabel(listing: ListingSummary) {
-  if (listing.listingType !== 'ROOMMATE') return 'Còn phòng';
-  if (listing.availableSlots === undefined) return 'Ở ghép';
-  return listing.availableSlots > 0 ? `Ở ghép · Còn ${listing.availableSlots} chỗ` : 'Ở ghép · Hết chỗ';
+  if (!listing.roommateWanted) return 'Còn phòng';
+  if (listing.availableSpots == null) return 'Ở ghép';
+  return listing.availableSpots > 0 ? `Ở ghép · Còn ${listing.availableSpots} chỗ` : 'Ở ghép · Hết chỗ';
 }
 
 function RoomCard({
@@ -378,7 +378,7 @@ function ListingAppContent() {
           setListings(current => current.map(item =>
             item.id === detail.id ? {
               ...item, photoUrls: detail.photoUrls,
-              listingType: detail.listingType, availableSlots: detail.availableSlots,
+              roommateWanted: detail.roommateWanted, availableSpots: detail.availableSpots,
             } : item,
           ));
         }
@@ -979,6 +979,7 @@ function DetailScreen({
             {listing.petsAllowed && <Text style={styles.tag}>Cho nuôi thú cưng</Text>}
           </View>
           <Text accessibilityRole="header" style={styles.detailTitle}>{listing.title}</Text>
+          {listing.ownerVerified ? <Text style={styles.tag}>Chủ nhà đã xác minh</Text> : null}
           <Text style={styles.detailAddress}>⌖  {listing.streetAddress}, {listing.wardCommune}</Text>
           <View style={styles.detailPriceRow}>
             <Text style={styles.detailPrice}>{money(listing.monthlyRent)}</Text>
