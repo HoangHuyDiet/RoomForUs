@@ -1,5 +1,14 @@
 # Backend RoomForUs
 
+## Tìm kiếm và lọc ở ghép (07, 21)
+
+`GET /api/v1/listings?q=studio&roommateOnly=true&occupants=2&maxPrice=3000000`
+
+- `q` tìm chuỗi con trong tiêu đề, tỉnh/thành, phường/xã hoặc địa chỉ đường. Không phân biệt hoa thường, có phân biệt dấu. `area` chỉ lọc địa chỉ. Các điều kiện được áp dụng đồng thời trên tin `PUBLISHED`.
+- Khi `roommateOnly=true`, tin phải còn ít nhất `occupants` chỗ (mặc định 1). Nếu tắt, bộ lọc số người xét sức chứa tối đa.
+- Form Tin của tôi gửi `"maxOccupants":4,"roommateWanted":true,"availableSpots":1` cho phòng tối đa 4 người còn 1 chỗ. Nhóm 1 người thấy tin này khi tìm ở ghép, nhóm 2 người bị loại.
+- Dùng trực tiếp cột `available_spots` của #21. Giá trị NULL biểu thị tin không tìm người ở ghép. Tin có sẵn từ #21 không cần cập nhật lại.
+
 Backend dùng Java 21, Maven Wrapper, Spring Boot 3.3 và PostgreSQL. Đặt JDK 21 cho module Maven trong IntelliJ hoặc đặt `JAVA_HOME` trỏ đến JDK 21 trước khi chạy lệnh.
 
 ## Chạy trên Windows
