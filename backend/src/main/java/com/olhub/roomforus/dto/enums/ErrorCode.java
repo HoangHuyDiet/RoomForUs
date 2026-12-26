@@ -33,7 +33,8 @@ public enum ErrorCode {
     LISTING_NOT_OPEN(MessageKeyConstant.LISTING_NOT_OPEN, HttpStatus.CONFLICT),
     INVOICE_NOT_FOUND(MessageKeyConstant.INVOICE_NOT_FOUND, HttpStatus.NOT_FOUND),
     INVOICE_ALREADY_EXISTS(MessageKeyConstant.INVOICE_ALREADY_EXISTS, HttpStatus.CONFLICT),
-    INVOICE_INVALID_METER(MessageKeyConstant.INVOICE_INVALID_METER, HttpStatus.BAD_REQUEST);
+    INVOICE_INVALID_METER(MessageKeyConstant.INVOICE_INVALID_METER, HttpStatus.BAD_REQUEST),
+    INVOICE_BILLING_MONTH_BEFORE_START(MessageKeyConstant.INVOICE_BILLING_MONTH_BEFORE_START, HttpStatus.BAD_REQUEST);
 
     private final String messageKey;
     private final HttpStatus status;
