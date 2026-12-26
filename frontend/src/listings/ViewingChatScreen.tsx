@@ -48,6 +48,40 @@ function appendUniqueMessage(
   return [...previous, incoming];
 }
 
+function mergeUniqueMessages(
+  messages: ViewingChatMessage[],
+): ViewingChatMessage[] {
+  const seen = new Set<string>();
+  const unique: ViewingChatMessage[] = [];
+  for (const item of messages) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      unique.push(item);
+    }
+  }
+  return unique;
+}
+
+function applyWsEvent(
+  chat: ViewingChat,
+  event: ViewingChatWsEvent,
+): ViewingChat {
+  if (event.type === 'MESSAGE' && event.message) {
+    return {
+      ...chat,
+      messages: appendUniqueMessage(chat.messages, event.message),
+    };
+  }
+  if (event.type === 'CONTACT_SHARING') {
+    return {
+      ...chat,
+      ownerPhoneShared: Boolean(event.ownerPhoneShared),
+      ownerPhone: event.ownerPhoneShared ? event.ownerPhone ?? null : null,
+    };
+  }
+  return chat;
+}
+
 export default function ViewingChatScreen({
   token,
   viewingRequestId,
@@ -62,11 +96,17 @@ export default function ViewingChatScreen({
   const [sending, setSending] = useState(false);
   const [togglingShare, setTogglingShare] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const [contactStale, setContactStale] = useState(false);
   const [error, setError] = useState('');
 
   const mounted = useRef(false);
   const sendingRef = useRef(false);
   const togglingRef = useRef(false);
+  const wsOpenRef = useRef(false);
+  const needsResyncRef = useRef(false);
+  const syncSeqRef = useRef(0);
+  const inFlightSyncRef = useRef(false);
+  const bufferedEventsRef = useRef<ViewingChatWsEvent[]>([]);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const onExpiredRef = useRef(onExpired);
 
@@ -75,15 +115,36 @@ export default function ViewingChatScreen({
   }, [onExpired]);
 
   const loadChat = useCallback(async () => {
+    const seq = ++syncSeqRef.current;
+    inFlightSyncRef.current = true;
+    bufferedEventsRef.current = [];
     setLoading(true);
     setError('');
     try {
       const data = await chatApi.get(token, viewingRequestId);
-      if (mounted.current) {
-        setChat(data);
+      if (!mounted.current || seq !== syncSeqRef.current) return;
+      inFlightSyncRef.current = false;
+      const buffered = bufferedEventsRef.current;
+      bufferedEventsRef.current = [];
+
+      let merged: ViewingChat = {
+        ...data,
+        messages: mergeUniqueMessages(data.messages),
+      };
+      for (const bufferedEvent of buffered) {
+        merged = applyWsEvent(merged, bufferedEvent);
+      }
+      setChat(merged);
+
+      // Reveal contact info only when the socket did not drop again while GET was in flight.
+      if (!needsResyncRef.current || wsOpenRef.current) {
+        needsResyncRef.current = false;
+        setContactStale(false);
       }
     } catch (failure) {
-      if (!mounted.current) return;
+      if (!mounted.current || seq !== syncSeqRef.current) return;
+      inFlightSyncRef.current = false;
+      bufferedEventsRef.current = [];
       if (failure instanceof ApiError && failure.status === 401) {
         onExpiredRef.current();
       } else {
@@ -92,12 +153,17 @@ export default function ViewingChatScreen({
         );
       }
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current && seq === syncSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [token, viewingRequestId]);
 
   useEffect(() => {
     mounted.current = true;
+    wsOpenRef.current = false;
+    needsResyncRef.current = false;
+    setContactStale(false);
     loadChat();
     return () => {
       mounted.current = false;
@@ -120,61 +186,64 @@ export default function ViewingChatScreen({
     let socket: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+    function markDisconnected() {
+      wsOpenRef.current = false;
+      needsResyncRef.current = true;
+      setWsConnected(false);
+      setContactStale(true);
+    }
+
     function connect() {
       if (!active || typeof WebSocket === 'undefined') return;
+      let currentSocket: WebSocket;
       try {
-        socket = new WebSocket(chatApi.wsUrl(token, viewingRequestId));
+        currentSocket = new WebSocket(chatApi.wsUrl(token, viewingRequestId));
+        socket = currentSocket;
       } catch {
-        setWsConnected(false);
+        markDisconnected();
         return;
       }
 
-      socket.onopen = () => {
-        if (!active) return;
+      currentSocket.onopen = () => {
+        if (!active || socket !== currentSocket) return;
+        wsOpenRef.current = true;
         setWsConnected(true);
+        if (needsResyncRef.current) {
+          loadChat();
+        }
       };
 
-      socket.onmessage = event => {
-        if (!active || typeof event.data !== 'string') return;
+      currentSocket.onmessage = event => {
+        if (!active || socket !== currentSocket || typeof event.data !== 'string') {
+          return;
+        }
         try {
           const parsed = JSON.parse(event.data) as ViewingChatWsEvent;
-          if (parsed.type === 'MESSAGE' && parsed.message) {
-            setChat(current =>
-              current
-                ? {
-                    ...current,
-                    messages: appendUniqueMessage(
-                      current.messages,
-                      parsed.message,
-                    ),
-                  }
-                : current,
-            );
-          } else if (parsed.type === 'CONTACT_SHARING') {
-            setChat(current =>
-              current
-                ? {
-                    ...current,
-                    ownerPhoneShared: Boolean(parsed.ownerPhoneShared),
-                    ownerPhone: parsed.ownerPhoneShared
-                      ? parsed.ownerPhone ?? null
-                      : null,
-                  }
-                : current,
-            );
+          if (inFlightSyncRef.current) {
+            bufferedEventsRef.current.push(parsed);
+            // Keep contact hidden until GET completes if we are resyncing after disconnect.
+            if (parsed.type === 'MESSAGE' && parsed.message) {
+              setChat(current =>
+                current ? applyWsEvent(current, parsed) : current,
+              );
+            }
+            return;
           }
+          setChat(current => (current ? applyWsEvent(current, parsed) : current));
         } catch {
           // Ignore malformed WS payloads.
         }
       };
 
-      socket.onerror = () => {
-        if (active) setWsConnected(false);
+      currentSocket.onerror = () => {
+        if (!active || socket !== currentSocket) return;
+        markDisconnected();
       };
 
-      socket.onclose = () => {
-        if (!active) return;
-        setWsConnected(false);
+      currentSocket.onclose = () => {
+        if (!active || socket !== currentSocket) return;
+        markDisconnected();
+        if (reconnectTimer) clearTimeout(reconnectTimer);
         reconnectTimer = setTimeout(() => {
           if (active) connect();
         }, 3000);
@@ -185,6 +254,7 @@ export default function ViewingChatScreen({
 
     return () => {
       active = false;
+      wsOpenRef.current = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (socket) {
         socket.onopen = null;
@@ -198,7 +268,7 @@ export default function ViewingChatScreen({
         }
       }
     };
-  }, [token, viewingRequestId]);
+  }, [loadChat, token, viewingRequestId]);
 
   async function send() {
     const content = draft.trim();
@@ -214,6 +284,13 @@ export default function ViewingChatScreen({
       );
       if (!mounted.current) return;
       setDraft('');
+      if (inFlightSyncRef.current) {
+        bufferedEventsRef.current.push({
+          type: 'MESSAGE',
+          viewingRequestId,
+          message: created,
+        });
+      }
       setChat(current =>
         current
           ? {
@@ -249,6 +326,14 @@ export default function ViewingChatScreen({
         nextValue,
       );
       if (mounted.current) {
+        if (inFlightSyncRef.current) {
+          bufferedEventsRef.current.push({
+            type: 'CONTACT_SHARING',
+            viewingRequestId,
+            ownerPhoneShared: updated.ownerPhoneShared,
+            ownerPhone: updated.ownerPhone ?? null,
+          });
+        }
         setChat(updated);
       }
     } catch (failure) {
@@ -300,7 +385,9 @@ export default function ViewingChatScreen({
             {chat?.otherPartyName || 'Trò chuyện lịch xem'}
           </Text>
           <Text style={styles.wsStatus}>
-            {wsConnected ? '● Trực tiếp (WebSocket)' : '○ Đang đồng bộ...'}
+            {wsConnected && !contactStale
+              ? '● Trực tiếp (WebSocket)'
+              : '○ Đang đồng bộ...'}
           </Text>
         </View>
         <Pressable
@@ -340,6 +427,10 @@ export default function ViewingChatScreen({
                 disabled={togglingShare}
               />
             </View>
+          ) : contactStale ? (
+            <Text style={styles.muted}>
+              Mất kết nối — đang đồng bộ lại thông tin liên hệ...
+            </Text>
           ) : chat.ownerPhoneShared && chat.ownerPhone ? (
             <View style={styles.shareRow}>
               <View style={styles.flex}>
