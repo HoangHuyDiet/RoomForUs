@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261225-1900-create-viewing-chat" author="roomforus">
+        <sql>
+            ALTER TABLE viewing_requests
+                ADD COLUMN owner_phone_shared BOOLEAN NOT NULL DEFAULT FALSE;
+
+            CREATE TABLE viewing_messages (
+                id UUID PRIMARY KEY,
+                viewing_request_id UUID NOT NULL REFERENCES viewing_requests(id),
+                sender_id UUID NOT NULL REFERENCES users(id),
+                content TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL,
+                created_by UUID,
+                updated_by UUID
+            );
+            CREATE INDEX idx_viewing_messages_request_created
+                ON viewing_messages(viewing_request_id, created_at ASC, id ASC);
+        </sql>
+    </changeSet>
+</databaseChangeLog>
