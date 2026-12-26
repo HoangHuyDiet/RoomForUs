@@ -11,7 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.olhub.roomforus.entity.PasswordResetCode;
 import com.olhub.roomforus.repository.PasswordResetCodeRepository;
 import com.olhub.roomforus.repository.UserRepository;
-import com.olhub.roomforus.service.auth.impl.PasswordResetServiceImpl;
+import com.olhub.roomforus.service.mail.InMemoryPasswordResetMailSender;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -22,11 +22,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 @Transactional
 class AuthFlowTest {
 
@@ -38,6 +40,7 @@ class AuthFlowTest {
     @Autowired private UserRepository users;
     @Autowired private PasswordResetCodeRepository resetCodes;
     @Autowired private PasswordEncoder passwords;
+    @Autowired private InMemoryPasswordResetMailSender mailSender;
 
     @Test
     void twoAccountsCanSignInAndAccessOnlyTheirOwnProfile() throws Exception {
@@ -115,68 +118,92 @@ class AuthFlowTest {
     }
 
     @Test
-    void forgotAndResetPasswordValidatesExpiryWrongCodeAndSingleUse() throws Exception {
+    void forgotAndResetPasswordValidatesResendExpiryWrongCodeAndSingleUse() throws Exception {
+        mailSender.clear();
         String email = UUID.randomUUID() + "@example.test";
+        String unknownEmail = "missing-" + email;
         register("Người quên mật khẩu", email);
         UUID userId = users.findByEmail(email).orElseThrow().getId();
 
-        // Unknown email returns 200 without creating a reset code
-        http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("email", "missing-" + email))))
-                .andExpect(status().isOk());
+        // Unknown and registered emails get consistent 200 responses
+        String unknownBody = http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", unknownEmail))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(mailSender.codesFor(unknownEmail)).isEmpty();
 
-        // Registered email creates an unused reset code
+        String registeredBody = http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(registeredBody).path("message").asText())
+                .isEqualTo(json.readTree(unknownBody).path("message").asText());
+
+        String firstCode = mailSender.latestCodeFor(email);
+        assertThat(firstCode).matches("^\\d{6}$");
+        assertThat(resetCodes.countByUserIdAndUsedAtIsNull(userId)).isEqualTo(1);
+
+        // Sequential resend invalidates the first code and leaves only one unused code
         http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", email))))
                 .andExpect(status().isOk());
-        var active = resetCodes.lockUnusedByUserId(userId);
-        assertThat(active).hasSize(1);
-        PasswordResetCode record = active.getFirst();
+        String secondCode = mailSender.latestCodeFor(email);
+        assertThat(secondCode).matches("^\\d{6}$");
+        assertThat(resetCodes.countByUserIdAndUsedAtIsNull(userId)).isEqualTo(1);
 
-        // Set deterministic hash for testing valid / wrong / expired / single-use flows
-        record.setCodeHash(PasswordResetServiceImpl.hashCode(userId, "654321"));
-        resetCodes.saveAndFlush(record);
+        if (!firstCode.equals(secondCode)) {
+            http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of(
+                                    "email", email, "code", firstCode, "newPassword", "recovered-password"))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("RESET_CODE_INVALID"));
+        }
 
         // Wrong code fails with 400 RESET_CODE_INVALID
+        String wrongCode = secondCode.equals("000000") ? "111111" : "000000";
         http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "email", email, "code", "000000", "newPassword", "recovered-password"))))
+                                "email", email, "code", wrongCode, "newPassword", "recovered-password"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("RESET_CODE_INVALID"));
 
         // Expired code fails with 400 RESET_CODE_EXPIRED
-        record.setExpiresAt(Instant.now().minusSeconds(30));
-        resetCodes.saveAndFlush(record);
+        PasswordResetCode active = resetCodes.lockUnusedByUserId(userId).getFirst();
+        active.setExpiresAt(Instant.now().minusSeconds(30));
+        resetCodes.saveAndFlush(active);
         http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "email", email, "code", "654321", "newPassword", "recovered-password"))))
+                                "email", email, "code", secondCode, "newPassword", "recovered-password"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("RESET_CODE_EXPIRED"));
 
-        // Fresh valid code resets password once
-        PasswordResetCode fresh = new PasswordResetCode();
-        fresh.setUserId(userId);
-        fresh.setCodeHash(PasswordResetServiceImpl.hashCode(userId, "246810"));
-        fresh.setExpiresAt(Instant.now().plusSeconds(600));
-        resetCodes.saveAndFlush(fresh);
+        // Fresh code resets password once
+        http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email))))
+                .andExpect(status().isOk());
+        String finalCode = mailSender.latestCodeFor(email);
+        assertThat(resetCodes.countByUserIdAndUsedAtIsNull(userId)).isEqualTo(1);
 
         http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "email", email, "code", "246810", "newPassword", "recovered-password"))))
+                                "email", email, "code", finalCode, "newPassword", "recovered-password"))))
                 .andExpect(status().isOk());
 
-        // Old password fails; new password logs in
+        // Old password fails with 401; new password logs in and calls /auth/me successfully
         http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
                 .andExpect(status().isUnauthorized());
-        http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
+        String newLoginBody = http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", email, "password", "recovered-password"))))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String newToken = json.readTree(newLoginBody).path("data").path("accessToken").asText();
+        assertProfile(newToken, email);
 
         // Reusing the same code fails (single-use)
         http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "email", email, "code", "246810", "newPassword", "another-password"))))
+                                "email", email, "code", finalCode, "newPassword", "another-password"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("RESET_CODE_INVALID"));
     }
