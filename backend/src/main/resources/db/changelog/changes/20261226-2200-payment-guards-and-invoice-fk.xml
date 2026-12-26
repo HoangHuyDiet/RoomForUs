@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261226-2200-payment-guards-and-invoice-fk" author="roomforus">
+        <sql>
+            WITH ranked_deposits AS (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY contract_id
+                           ORDER BY CASE WHEN status = 'SUCCEEDED' THEN 0 ELSE 1 END,
+                                    created_at ASC, id ASC
+                       ) AS rn
+                FROM payment_transactions
+                WHERE type = 'DEPOSIT' AND status IN ('PENDING', 'SUCCEEDED')
+            )
+            UPDATE payment_transactions
+            SET status = 'FAILED',
+                failure_reason = COALESCE(failure_reason, 'Giao dịch đặt cọc trùng lặp đã bị hủy tự động.'),
+                completed_at = COALESCE(completed_at, NOW()),
+                updated_at = NOW()
+            WHERE id IN (SELECT id FROM ranked_deposits WHERE rn &gt; 1);
+
+            WITH ranked_invoices AS (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY invoice_id
+                           ORDER BY CASE WHEN status = 'SUCCEEDED' THEN 0 ELSE 1 END,
+                                    created_at ASC, id ASC
+                       ) AS rn
+                FROM payment_transactions
+                WHERE type = 'INVOICE' AND invoice_id IS NOT NULL AND status IN ('PENDING', 'SUCCEEDED')
+            )
+            UPDATE payment_transactions
+            SET status = 'FAILED',
+                failure_reason = COALESCE(failure_reason, 'Giao dịch hóa đơn trùng lặp đã bị hủy tự động.'),
+                completed_at = COALESCE(completed_at, NOW()),
+                updated_at = NOW()
+            WHERE id IN (SELECT id FROM ranked_invoices WHERE rn &gt; 1);
+
+            UPDATE payment_transactions p
+            SET invoice_id = NULL
+            WHERE p.invoice_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = p.invoice_id);
+
+            ALTER TABLE payment_transactions
+                ADD CONSTRAINT fk_payment_transactions_invoice
+                FOREIGN KEY (invoice_id) REFERENCES invoices(id);
+
+            CREATE UNIQUE INDEX uq_payment_active_deposit_contract
+                ON payment_transactions(contract_id)
+                WHERE type = 'DEPOSIT' AND status IN ('PENDING', 'SUCCEEDED');
+
+            CREATE UNIQUE INDEX uq_payment_active_invoice
+                ON payment_transactions(invoice_id)
+                WHERE type = 'INVOICE' AND invoice_id IS NOT NULL AND status IN ('PENDING', 'SUCCEEDED');
+        </sql>
+    </changeSet>
+</databaseChangeLog>
