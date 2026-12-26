@@ -51,6 +51,15 @@ public final class MessageKeyConstant {
     public static final String INVOICE_INVALID_METER = "invoice.invalid-meter";
     public static final String INVOICE_CONTRACT_ENDED = "invoice.contract-ended";
     public static final String INVOICE_FORBIDDEN = "invoice.forbidden";
+    public static final String PAYMENT_CREATED = "payment.created";
+    public static final String PAYMENT_LOADED = "payment.loaded";
+    public static final String PAYMENT_UPDATED = "payment.updated";
+    public static final String PAYMENT_NOT_FOUND = "payment.not-found";
+    public static final String PAYMENT_FORBIDDEN = "payment.forbidden";
+    public static final String PAYMENT_ALREADY_COMPLETED = "payment.already-completed";
+    public static final String PAYMENT_IDEMPOTENCY_CONFLICT = "payment.idempotency-conflict";
+    public static final String PAYMENT_INVALID_SIGNATURE = "payment.invalid-signature";
+    public static final String PAYMENT_CONTRACT_ENDED = "payment.contract-ended";
 
     private MessageKeyConstant() {
     }

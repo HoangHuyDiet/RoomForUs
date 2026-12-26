@@ -17,4 +17,5 @@
     <include file="changes/20261225-1700-create-password-reset-codes.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261225-1900-create-viewing-chat.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261226-0900-create-invoices.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261226-1400-create-payment-transactions.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

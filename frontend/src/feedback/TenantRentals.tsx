@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { ActionButton } from '../listings/ListingControls';
 import ContractInvoicesScreen from '../listings/ContractInvoicesScreen';
+import PaymentSandboxScreen from '../payments/PaymentSandboxScreen';
 import { Note, s, Status, useBack, useFeedback, useItems, type Screen, type Session } from './feedback';
 
 type Rental = {
@@ -91,6 +92,7 @@ export function TenantRentals({ token, onBack, onExpired }: Screen) {
   // A successful review is final, even if an earlier refresh finishes later.
   const [submitted, setSubmitted] = useState<string[]>([]);
   const [selected, select] = useState<Rental | null>(null);
+  const [paymentRental, setPaymentRental] = useState<Rental | null>(null);
   const [invoiceRental, setInvoiceRental] = useState<Rental | null>(null);
   const [rating, setRating] = useState('');
   useBack(onBack);
@@ -108,6 +110,18 @@ export function TenantRentals({ token, onBack, onExpired }: Screen) {
       />
     );
   }
+  if (paymentRental) {
+    return (
+      <PaymentSandboxScreen
+        key={paymentRental.id}
+        token={token}
+        contractId={paymentRental.id}
+        title={paymentRental.title}
+        onBack={() => setPaymentRental(null)}
+        onExpired={onExpired}
+      />
+    );
+  }
   if (selected) return <Incidents key={selected.id} token={token} onExpired={onExpired}
     title={selected.title} contract={selected.id} active={selected.active} owner={false} onBack={() => select(null)} />;
 
@@ -121,6 +135,9 @@ export function TenantRentals({ token, onBack, onExpired }: Screen) {
       <Text style={s.name}>{item.title}</Text>
       <Text style={s.text}>Từ {item.startsOn}</Text>
       <ActionButton label="Xem hóa đơn" secondary onPress={() => setInvoiceRental(item)} />
+      {item.active ? (
+        <ActionButton label="Thanh toán & Đặt cọc (VNPay)" onPress={() => setPaymentRental(item)} />
+      ) : null}
       <ActionButton label={item.active ? 'Báo và xem sự cố' : 'Lịch sử sự cố'} secondary onPress={() => select(item)} />
       {item.reviewed || submitted.includes(item.id) ? <Text style={s.badge}>Đã đánh giá</Text> : rating === item.id ?
         <Rating contract={item.id} token={token} onExpired={onExpired} onDone={() => {
