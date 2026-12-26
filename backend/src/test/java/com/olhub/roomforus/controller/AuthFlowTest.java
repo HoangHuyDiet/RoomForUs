@@ -8,7 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.olhub.roomforus.entity.PasswordResetCode;
+import com.olhub.roomforus.repository.PasswordResetCodeRepository;
 import com.olhub.roomforus.repository.UserRepository;
+import com.olhub.roomforus.service.mail.InMemoryPasswordResetMailSender;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -18,11 +22,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 @Transactional
 class AuthFlowTest {
 
@@ -32,7 +38,9 @@ class AuthFlowTest {
     @Autowired private MockMvc http;
     @Autowired private ObjectMapper json;
     @Autowired private UserRepository users;
+    @Autowired private PasswordResetCodeRepository resetCodes;
     @Autowired private PasswordEncoder passwords;
+    @Autowired private InMemoryPasswordResetMailSender mailSender;
 
     @Test
     void twoAccountsCanSignInAndAccessOnlyTheirOwnProfile() throws Exception {
@@ -107,6 +115,97 @@ class AuthFlowTest {
         http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", email, "password", "changed-password"))))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void forgotAndResetPasswordValidatesResendExpiryWrongCodeAndSingleUse() throws Exception {
+        mailSender.clear();
+        String email = UUID.randomUUID() + "@example.test";
+        String unknownEmail = "missing-" + email;
+        register("Người quên mật khẩu", email);
+        UUID userId = users.findByEmail(email).orElseThrow().getId();
+
+        // Unknown and registered emails get consistent 200 responses
+        String unknownBody = http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", unknownEmail))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(mailSender.codesFor(unknownEmail)).isEmpty();
+
+        String registeredBody = http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(registeredBody).path("message").asText())
+                .isEqualTo(json.readTree(unknownBody).path("message").asText());
+
+        String firstCode = mailSender.latestCodeFor(email);
+        assertThat(firstCode).matches("^\\d{6}$");
+        assertThat(resetCodes.countByUserIdAndUsedAtIsNull(userId)).isEqualTo(1);
+
+        // Sequential resend invalidates the first code and leaves only one unused code
+        http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email))))
+                .andExpect(status().isOk());
+        String secondCode = mailSender.latestCodeFor(email);
+        assertThat(secondCode).matches("^\\d{6}$");
+        assertThat(resetCodes.countByUserIdAndUsedAtIsNull(userId)).isEqualTo(1);
+
+        if (!firstCode.equals(secondCode)) {
+            http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of(
+                                    "email", email, "code", firstCode, "newPassword", "recovered-password"))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("RESET_CODE_INVALID"));
+        }
+
+        // Wrong code fails with 400 RESET_CODE_INVALID
+        String wrongCode = secondCode.equals("000000") ? "111111" : "000000";
+        http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "email", email, "code", wrongCode, "newPassword", "recovered-password"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("RESET_CODE_INVALID"));
+
+        // Expired code fails with 400 RESET_CODE_EXPIRED
+        PasswordResetCode active = resetCodes.lockUnusedByUserId(userId).getFirst();
+        active.setExpiresAt(Instant.now().minusSeconds(30));
+        resetCodes.saveAndFlush(active);
+        http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "email", email, "code", secondCode, "newPassword", "recovered-password"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("RESET_CODE_EXPIRED"));
+
+        // Fresh code resets password once
+        http.perform(post(AUTH + "/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email))))
+                .andExpect(status().isOk());
+        String finalCode = mailSender.latestCodeFor(email);
+        assertThat(resetCodes.countByUserIdAndUsedAtIsNull(userId)).isEqualTo(1);
+
+        http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "email", email, "code", finalCode, "newPassword", "recovered-password"))))
+                .andExpect(status().isOk());
+
+        // Old password fails with 401; new password logs in and calls /auth/me successfully
+        http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
+                .andExpect(status().isUnauthorized());
+        String newLoginBody = http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email, "password", "recovered-password"))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String newToken = json.readTree(newLoginBody).path("data").path("accessToken").asText();
+        assertProfile(newToken, email);
+
+        // Reusing the same code fails (single-use)
+        http.perform(post(AUTH + "/reset-password").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "email", email, "code", finalCode, "newPassword", "another-password"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("RESET_CODE_INVALID"));
     }
 
     private void register(String name, String email) throws Exception {

@@ -1275,3 +1275,72 @@ test('updates received requests summary badge to Đã đóng after a 409 conflic
   expect(texts()).not.toContain('Đang công khai');
   expect(button('Chấp nhận')).toBeUndefined();
 });
+
+test('requests a password reset code, surfaces invalid/expired errors, and resets password on valid code', async () => {
+  fetchMock
+    .mockResolvedValueOnce(response(null, 'Nếu email đã được đăng ký, mã khôi phục 6 chữ số đã được gửi tới hộp thư của bạn.'))
+    .mockResolvedValueOnce(response(null, 'Mã khôi phục không đúng hoặc đã được sử dụng.', 400))
+    .mockResolvedValueOnce(response(null, 'Mã khôi phục đã hết hạn. Vui lòng yêu cầu mã mới.', 400))
+    .mockResolvedValueOnce(response(null, 'Đặt lại mật khẩu thành công.'));
+
+  await ReactTestRenderer.act(() => {
+    field('Email').props.onChangeText('anna@example.test');
+  });
+  await ReactTestRenderer.act(() => button('Quên mật khẩu').props.onPress());
+  expect(field('Email').props.value).toBe('anna@example.test');
+
+  await ReactTestRenderer.act(async () => button('Gửi mã khôi phục').props.onPress());
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    expect.stringMatching(/\/api\/v1\/auth\/forgot-password$/),
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ email: 'anna@example.test' }),
+    }),
+  );
+
+  // Client-side validation blocks non-6-digit codes
+  await ReactTestRenderer.act(() => {
+    field('Mã khôi phục').props.onChangeText('123');
+    field('Mật khẩu mới').props.onChangeText('new-password');
+    field('Xác nhận mật khẩu mới').props.onChangeText('new-password');
+  });
+  await ReactTestRenderer.act(async () => button('Đặt lại mật khẩu').props.onPress());
+  expect(texts()).toContain('Mã khôi phục phải gồm đúng 6 chữ số.');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  // Wrong code error from backend
+  await ReactTestRenderer.act(() => {
+    field('Mã khôi phục').props.onChangeText('000000');
+  });
+  await ReactTestRenderer.act(async () => button('Đặt lại mật khẩu').props.onPress());
+  expect(texts()).toContain('Mã khôi phục không đúng hoặc đã được sử dụng.');
+
+  // Expired code error from backend
+  await ReactTestRenderer.act(() => {
+    field('Mã khôi phục').props.onChangeText('111111');
+  });
+  await ReactTestRenderer.act(async () => button('Đặt lại mật khẩu').props.onPress());
+  expect(texts()).toContain('Mã khôi phục đã hết hạn. Vui lòng yêu cầu mã mới.');
+
+  // Valid code returns to sign-in with email preserved and notice visible
+  await ReactTestRenderer.act(() => {
+    field('Mã khôi phục').props.onChangeText('246810');
+  });
+  await ReactTestRenderer.act(async () => button('Đặt lại mật khẩu').props.onPress());
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    expect.stringMatching(/\/api\/v1\/auth\/reset-password$/),
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'anna@example.test',
+        code: '246810',
+        newPassword: 'new-password',
+      }),
+    }),
+  );
+  expect(button('Đăng nhập')).toBeDefined();
+  expect(field('Email').props.value).toBe('anna@example.test');
+  expect(texts()).toContain(
+    'Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.',
+  );
+});
