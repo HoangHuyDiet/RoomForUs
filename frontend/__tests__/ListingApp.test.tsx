@@ -191,7 +191,10 @@ describe('public listing screens', () => {
     try {
       await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
       await press('Tin của tôi');
+      expect(visibleText(tree)).toContain('Đăng nhập để quản lý tin của bạn');
+      await press('Đăng nhập');
       expect(tree.root.findByType(AuthScreen).props.showOwnerEntry).toBe(false);
+      expect(tree.root.findByType(AuthScreen).props.externalNotice).toBe('Đăng nhập để quản lý tin của bạn.');
       await act(async () => {
         tree.root.findByType(AuthScreen).props.onSessionTokenChange('owner');
       });

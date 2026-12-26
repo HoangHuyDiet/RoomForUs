@@ -35,7 +35,10 @@ public enum ErrorCode {
     RESET_CODE_EXPIRED(MessageKeyConstant.RESET_CODE_EXPIRED, HttpStatus.BAD_REQUEST),
     MAIL_DELIVERY_FAILED(MessageKeyConstant.MAIL_DELIVERY_FAILED, HttpStatus.SERVICE_UNAVAILABLE),
     CHAT_NOT_ACCEPTED(MessageKeyConstant.CHAT_NOT_ACCEPTED, HttpStatus.CONFLICT),
-    CHAT_OWNER_PHONE_MISSING(MessageKeyConstant.CHAT_OWNER_PHONE_MISSING, HttpStatus.BAD_REQUEST);
+    CHAT_OWNER_PHONE_MISSING(MessageKeyConstant.CHAT_OWNER_PHONE_MISSING, HttpStatus.BAD_REQUEST),
+    INVOICE_NOT_FOUND(MessageKeyConstant.INVOICE_NOT_FOUND, HttpStatus.NOT_FOUND),
+    INVOICE_ALREADY_EXISTS(MessageKeyConstant.INVOICE_ALREADY_EXISTS, HttpStatus.CONFLICT),
+    INVOICE_INVALID_METER(MessageKeyConstant.INVOICE_INVALID_METER, HttpStatus.BAD_REQUEST);
 
     private final String messageKey;
     private final HttpStatus status;
