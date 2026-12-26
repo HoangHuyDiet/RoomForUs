@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -16,6 +17,9 @@ import { ListingFeedback } from '../feedback/ListingFeedback';
 import { authSessionStorage } from '../auth/sessionStorage';
 import OwnerListingsScreen from './OwnerListingsScreen';
 import { useSavedListings } from './useSavedListings';
+import { RoomMap } from './RoomMap';
+import { located, withinRadius, type Pin } from './location';
+import { useNearby } from './useNearby';
 import { ActionButton, colors, RoomImage } from './ListingControls';
 import SavedComparison from './SavedComparison';
 import { SimilarListings } from './SimilarListings';
@@ -164,7 +168,12 @@ function ListingAppContent() {
   const [filters, setFilters] = useState<ListingFilters>(EMPTY_FILTERS);
   const [draft, setDraft] = useState<ListingFilters>(EMPTY_FILTERS);
   const [searchText, setSearchText] = useState('');
-  const [listings, setListings] = useState<Listing[]>([]);
+  const [allListings, setListings] = useState<Listing[]>([]);
+  const [mapOpen, setMapOpen] = useState(false);
+  const nearby = useNearby(screen === 'list' && !mapOpen);
+  const listings = useMemo(() => withinRadius(allListings, nearby.origin, nearby.radius),
+    [allListings, nearby.origin, nearby.radius]);
+  const pins = useMemo(() => listings.filter((row): row is Pin => located(row)), [listings]);
   const [needsRefresh, setNeedsRefresh] = useState(true);
   const [dataSource, setDataSource] = useState<DataSource>('loading');
   const [loading, setLoading] = useState(false);
@@ -294,6 +303,7 @@ function ListingAppContent() {
   }
 
   function applyFilters(nextFilters: ListingFilters) {
+    if (nextFilters === EMPTY_FILTERS) nearby.clear();
     const cleaned = { ...nextFilters, q: nextFilters.q.trim(), area: nextFilters.area.trim() };
     setFilters(cleaned);
     setSearchText(cleaned.q);
@@ -412,7 +422,7 @@ function ListingAppContent() {
         } else {
           setListings(current => current.map(item =>
             item.id === detail.id ? {
-              ...item, photoUrls: detail.photoUrls,
+              ...item, photoUrls: detail.photoUrls, latitude: detail.latitude, longitude: detail.longitude,
               roommateWanted: detail.roommateWanted, availableSpots: detail.availableSpots,
             } : item,
           ));
@@ -528,6 +538,36 @@ function ListingAppContent() {
                 onPress={() => applyFilters({ ...filters, q: searchText, petsAllowed: filters.petsAllowed === true ? null : true })} />
             </ScrollView>
 
+            {Platform.OS === 'android' && (
+              <>
+                <View style={styles.mapActions}>
+                  <Pressable accessibilityRole="button" disabled={loading || nearby.busy}
+                    style={styles.mapAction} onPress={() => setMapOpen(true)}>
+                    <Text style={styles.mapLabel}>{`Bản đồ (${pins.length})`}</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" style={styles.mapAction}
+                    onPress={nearby.origin || nearby.busy ? nearby.clear : nearby.locate}>
+                    <Text style={styles.mapLabel}>
+                      {nearby.busy ? 'Hủy định vị' : nearby.origin ? 'Tắt Quanh đây' : 'Quanh đây'}
+                    </Text>
+                  </Pressable>
+                </View>
+                {nearby.busy && <Text style={styles.geoNote}>Đang lấy vị trí…</Text>}
+                {nearby.origin && (
+                  <View style={styles.optionsRow}>
+                    {[1, 3, 5].map(km => (
+                      <Choice key={km} label={km + ' km'} selected={km === nearby.radius}
+                        onPress={() => nearby.setRadius(km)} />
+                    ))}
+                  </View>
+                )}
+                {nearby.origin && <Text style={styles.geoNote}>Gần nhất trước · Chỉ tính các phòng đã ghim.</Text>}
+                {nearby.message ? <Text accessibilityRole="alert" style={styles.geoNote}>{nearby.message}</Text> : null}
+                {mapOpen && <RoomMap mode="browse" sample={filteredSamples} pins={pins}
+                  missing={listings.length - pins.length} onClose={() => setMapOpen(false)}
+                  onOpen={openPublicDetail} />}
+              </>
+            )}
             <View style={styles.sectionHeading}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>Phòng dành cho bạn</Text>
               <Text style={styles.resultCount}>{loading ? 'Đang tải...' : `${listings.length} phòng`}</Text>
@@ -1185,6 +1225,10 @@ export default function ListingApp() {
 }
 
 const styles = StyleSheet.create({
+  mapActions: { flexDirection: 'row', gap: 10, marginVertical: 10 },
+  mapAction: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.greenSoft, borderRadius: 12 },
+  mapLabel: { color: colors.greenDark, fontWeight: '700' },
+  geoNote: { color: colors.ink, fontSize: 13, lineHeight: 18, marginVertical: 5 },
   app: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
   listContent: { paddingHorizontal: 16, paddingBottom: 12 },

@@ -141,6 +141,14 @@ public class ListingServiceImpl implements ListingService {
     }
 
     private void apply(Listing listing, ListingRequest input) {
+        var lat = input.latitude();
+        var lon = input.longitude();
+        boolean clearLocation = Boolean.TRUE.equals(input.clearLocation());
+        if ((lat == null) != (lon == null) || (lat != null &&
+                (clearLocation || !Double.isFinite(lat) || !Double.isFinite(lon)
+                        || Math.abs(lat) > 90 || Math.abs(lon) > 180))) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
         if (input.photos().stream().map(ListingRequest.Photo::sortOrder).distinct().count() != input.photos().size()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
@@ -165,6 +173,11 @@ public class ListingServiceImpl implements ListingService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         listing.setAvailableSpots(spots);
+        // Older clients omit both coordinates when editing unrelated fields.
+        if (lat != null || clearLocation) {
+            listing.setLatitude(lat);
+            listing.setLongitude(lon);
+        }
         listing.setFurnished(input.furnished());
         listing.setPetsAllowed(input.petsAllowed());
     }
@@ -191,6 +204,8 @@ public class ListingServiceImpl implements ListingService {
                 listing.getProvinceCity(),
                 listing.getWardCommune(),
                 listing.getStreetAddress(),
+                listing.getLatitude(),
+                listing.getLongitude(),
                 listing.getMonthlyRent(),
                 listing.getAreaM2(),
                 listing.getMaxOccupants(),
