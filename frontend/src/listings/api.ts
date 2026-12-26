@@ -16,6 +16,9 @@ export type ListingInput = {
   provinceCity: string;
   wardCommune: string;
   streetAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  clearLocation?: boolean;
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;

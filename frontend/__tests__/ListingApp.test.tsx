@@ -1,5 +1,7 @@
 import React from 'react';
-import { Alert, Image, Text, TextInput } from 'react-native';
+import { Alert, Image, PermissionsAndroid, Platform, Text, TextInput } from 'react-native';
+import { LocationManager, type GeolocationPosition } from '@maplibre/maplibre-react-native';
+import { RoomMap } from '../src/listings/RoomMap';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { ApiError } from '../src/api/client';
@@ -41,6 +43,7 @@ jest.mock('react-native-safe-area-context', () => {
   const { View: NativeView } = require('react-native');
   return {
     SafeAreaProvider: ({ children }: { children: React.ReactNode }) => <NativeView>{children}</NativeView>,
+    SafeAreaView: NativeView,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   };
 });
@@ -59,6 +62,10 @@ const room = (id: string, title: string): Listing => ({
   petsAllowed: false,
   photoUrls: [],
 });
+
+function roomImages(tree: ReactTestRenderer.ReactTestRenderer) {
+  return tree.root.findAllByType(Image).map(image => image.props.source?.uri).filter(Boolean);
+}
 
 function pressableWithText(text: string, tree: ReactTestRenderer.ReactTestRenderer) {
   return tree.root.findAll(node => typeof node.props.onPress === 'function').find(node =>
@@ -134,6 +141,75 @@ describe('public listing screens', () => {
     });
   }
 
+  it('opens a live detail from an appointment and returns to the calendar', async () => {
+    const listing = room('room-from-calendar', 'Phòng đã hẹn');
+    storage.getToken.mockResolvedValue('viewer');
+    api.list.mockResolvedValue([]);
+    api.detail.mockResolvedValue(listing);
+    viewing.mine.mockResolvedValue({ page:0,totalPages:1,items:[{
+      id:'appointment',listingId:listing.id,listingTitle:listing.title,listingStatus:'PUBLISHED',
+      preferredAt:'2026-12-30T06:00:00Z',requesterId:'tenant',createdAt:'2026-12-26T07:00:00Z',
+      status:'PENDING',occupantCount:1,hasPets:false,note:'',
+    }]});
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press('Lịch xem');
+    await press('Xem chi tiết');
+    expect(api.detail).toHaveBeenCalledWith(listing.id);
+    await act(async () => { tree.root.findByProps({accessibilityLabel: 'Quay lại danh sách phòng'}).props.onPress(); });
+    expect(pressableWithText('Lịch xem', tree)!.props.accessibilityState.selected).toBe(true);
+    expect(visibleText(tree)).toContain(listing.title);
+  });
+
+  it('switches from sent appointments to published and closed owner listings', async () => {
+    storage.getToken.mockResolvedValue('viewer');
+    api.list.mockResolvedValue([]);
+    const mine = jest.spyOn(listingApi, 'mine').mockResolvedValue({
+      items: (['DRAFT', 'PUBLISHED', 'CLOSED'] as const).map(status => ({
+        ...room(status, 'Tin ' + status), status, photos: [],
+      })),
+      page: 0, totalPages: 1,
+    });
+    try {
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+      await press('Lịch xem');
+      expect(viewing.mine).toHaveBeenCalled();
+      await press('Nhận được');
+      expect(mine).toHaveBeenCalledWith('viewer', 0);
+      expect(visibleText(tree)).toContain('Tin PUBLISHED');
+      expect(visibleText(tree)).toContain('Tin CLOSED');
+      expect(visibleText(tree)).not.toContain('Tin DRAFT');
+      await press('Đã gửi');
+      expect(visibleText(tree)).not.toContain('Tin PUBLISHED');
+    } finally {
+      mine.mockRestore();
+    }
+  });
+
+  it('opens the requested photo from the gallery thumbnails', async () => {
+    const source = { ...room('a','Phòng có hai ảnh'), photoUrls:['a.jpg','b.jpg'] };
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValue(source);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    act(() => tree.root.findByProps({accessibilityLabel:'Xem ảnh 2'}).props.onPress());
+    expect(roomImages(tree)[0]).toBe('b.jpg');
+    expect(tree.root.findByProps({accessibilityLabel:'Xem ảnh 2'}).props.accessibilityState.selected).toBe(true);
+  });
+
+  it('prevents requesting more roommate places than are available', async () => {
+    storage.getToken.mockResolvedValue('viewer');
+    const source = { ...room('a','Phòng còn một chỗ'), maxOccupants:4, roommateWanted:true, availableSpots:1 };
+    api.list.mockResolvedValue([source]);
+    api.detail.mockResolvedValue(source);
+    await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    await press(source.title);
+    await press('Yêu cầu xem phòng');
+    act(() => tree.root.findByProps({accessibilityLabel:'Số người ở'}).props.onChangeText('2'));
+    await press('Gửi yêu cầu xem');
+    expect(viewing.create).not.toHaveBeenCalled();
+    expect(visibleText(tree)).toContain('chỉ còn 1 chỗ ở ghép');
+  });
+
   it('keeps the original detail usable if similar listings fail to load', async () => {
     const source = room('a', 'Phòng gốc');
     api.list.mockResolvedValue([source]);
@@ -144,7 +220,7 @@ describe('public listing screens', () => {
     expect(visibleText(tree)).toContain(source.title);
     expect(visibleText(tree)).toContain('Yêu cầu xem phòng');
     expect(visibleText(tree)).not.toContain('Phòng tương tự');
-    await press('‹  Quay lại danh sách');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Quay lại danh sách phòng' }).props.onPress(); });
     expect(visibleText(tree)).toContain(source.title);
   });
 
@@ -177,7 +253,7 @@ describe('public listing screens', () => {
     expect(api.detail).toHaveBeenLastCalledWith('b');
     expect(visibleText(tree)).toContain('Giá đã đổi');
     expect(visibleText(tree)).not.toContain('Phòng tương tự');
-    await press('‹  Quay lại danh sách');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Quay lại danh sách phòng' }).props.onPress(); });
     expect(visibleText(tree)).toContain(source.title);
     expect(visibleText(tree)).not.toContain('Giá đã đổi');
   });
@@ -187,8 +263,11 @@ describe('public listing screens', () => {
     const mine = jest.spyOn(listingApi, 'mine').mockResolvedValue({ items: [], page: 0, totalPages: 0 });
     try {
       await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
-      await press('Tin của tôi');
+      await press('Quản lý');
+      expect(visibleText(tree)).toContain('Đăng nhập để quản lý tin của bạn');
+      await press('Đăng nhập');
       expect(tree.root.findByType(AuthScreen).props.showOwnerEntry).toBe(false);
+      expect(tree.root.findByType(AuthScreen).props.externalNotice).toBe('Đăng nhập để quản lý tin của bạn.');
       await act(async () => {
         tree.root.findByType(AuthScreen).props.onSessionTokenChange('owner');
       });
@@ -197,6 +276,109 @@ describe('public listing screens', () => {
     } finally {
       mine.mockRestore();
     }
+  });
+
+  describe('map and nearby rooms on Android', () => {
+    const a = { ...room('a', 'Ban công'), latitude: 21, longitude: 105 };
+    const b = { ...room('b', 'Cửa sổ'), latitude: 21.02, longitude: 105 };
+    const missing = room('c', 'Chưa ghim');
+    const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+    const coarse = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
+    type Grants = Awaited<ReturnType<typeof PermissionsAndroid.requestMultiple>>;
+    const grants = (precise: boolean, approx: boolean) => ({
+      [fine]: precise ? 'granted' : 'denied',
+      [coarse]: approx ? 'granted' : 'denied',
+    } as Grants);
+
+    beforeEach(async () => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue(grants(true, true));
+      jest.mocked(LocationManager.addListener).mockClear();
+      jest.mocked(LocationManager.removeListener).mockClear();
+      api.list.mockResolvedValue([a, b, missing]);
+      await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('maps only coordinates from the filtered list and opens the selected ID without GPS', async () => {
+      expect(visibleText(tree)).toContain('Chưa ghim');
+      api.list.mockResolvedValue([b, missing]);
+      await press('Cho nuôi thú cưng');
+      await press('Bản đồ (1)');
+      const map = tree.root.findByType(RoomMap);
+      expect(map.props.pins).toEqual([b]);
+      expect(map.props.missing).toBe(1);
+      expect(PermissionsAndroid.requestMultiple).not.toHaveBeenCalled();
+      expect(LocationManager.addListener).not.toHaveBeenCalled();
+      api.detail.mockResolvedValue(b);
+      await act(async () => { await map.props.onOpen(map.props.pins[0],true); });
+      expect(api.detail).toHaveBeenCalledWith('b');
+      expect(visibleText(tree)).toContain('Cửa sổ');
+      await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Quay lại danh sách phòng' }).props.onPress(); });
+      expect(tree.root.findByType(RoomMap).props.pins).toEqual([b]);
+      expect(tree.root.findByType(RoomMap).props.previous).toEqual({id:'b', offline:true});
+    });
+
+    it('keeps keyword, area and price after permission denial', async () => {
+      jest.mocked(PermissionsAndroid.requestMultiple).mockResolvedValue(grants(false, false));
+      await press('Tối đa 3 triệu');
+      await press('Quanh đây');
+      expect(visibleText(tree)).toContain('Chưa có quyền vị trí');
+      expect(visibleText(tree)).toContain('Chưa ghim');
+      expect(LocationManager.addListener).not.toHaveBeenCalled();
+      const input = tree.root.findByType(TextInput);
+      act(() => input.props.onChangeText('Linh Trung'));
+      await act(async () => { input.props.onSubmitEditing(); });
+      await act(async () => tree.root.findByProps({accessibilityLabel:'Chọn khu vực'}).props.onPress());
+      const area = tree.root.findByProps({accessibilityLabel:'Khu vực tìm phòng'});
+      act(() => area.props.onChangeText('Thủ Đức'));
+      await press('Áp dụng bộ lọc');
+      expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'Linh Trung', area: 'Thủ Đức', maxPrice: '3000000' }));
+      expect(PermissionsAndroid.requestMultiple).toHaveBeenCalledTimes(1);
+    });
+
+    it('accepts approximate fixes, applies the radius locally and restores missing rooms', async () => {
+      jest.mocked(PermissionsAndroid.requestMultiple).mockResolvedValue(grants(false, true));
+      await press('Quanh đây');
+      const fix = jest.mocked(LocationManager.addListener).mock.calls[0][0];
+      act(() => fix({ coords: a, timestamp: Date.now() } as unknown as GeolocationPosition));
+      expect(LocationManager.removeListener).toHaveBeenCalledWith(fix);
+      expect(visibleText(tree)).toContain('Vị trí gần đúng');
+      expect(visibleText(tree)).not.toContain('Chưa ghim');
+      expect(visibleText(tree)).toContain('Cửa sổ');
+      await press('1 km');
+      expect(visibleText(tree)).toContain('Ban công');
+      expect(visibleText(tree)).not.toContain('Cửa sổ');
+      await press('Tắt Quanh đây');
+      expect(visibleText(tree)).toContain('Chưa ghim');
+      expect(api.list).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a cached fix and stops GPS if location is turned off', async () => {
+      const timers = jest.spyOn(globalThis, 'setTimeout');
+      await press('Quanh đây');
+      const fix = jest.mocked(LocationManager.addListener).mock.calls[0][0];
+      act(() => {
+        fix({ coords: a, timestamp: Date.now() - 100000 } as unknown as GeolocationPosition);
+        const timeout = timers.mock.calls.find(([, delay]) => delay === 15000);
+        if (!timeout) throw new Error('Missing location timeout');
+        timeout[0]();
+      });
+      expect(LocationManager.removeListener).toHaveBeenCalledWith(fix);
+      expect(visibleText(tree)).toContain('Hãy bật định vị');
+      expect(visibleText(tree)).toContain('Chưa ghim');
+    });
+
+    it('ignores delayed permission after leaving search', async () => {
+      const result = deferred<Grants>();
+      jest.mocked(PermissionsAndroid.requestMultiple).mockReturnValueOnce(result.promise);
+      await press('Quanh đây');
+      await press('Tài khoản');
+      await act(async () => result.resolve(grants(true, true)));
+      expect(LocationManager.addListener).not.toHaveBeenCalled();
+    });
   });
 
   describe('RF-11 saved room comparison', () => {
@@ -263,18 +445,18 @@ describe('public listing screens', () => {
         'Phòng số hai, Thú cưng, Không cho nuôi',
         'Phòng số hai, Nội thất, Cơ bản',
       ]));
-      expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['first.jpg', 'second.jpg']);
+      expect(roomImages(tree)).toEqual(['first.jpg', 'second.jpg']);
       api.detail
         .mockResolvedValueOnce({ ...a, photoUrls: ['updated.jpg', 'extra.jpg'] })
         .mockResolvedValueOnce({ ...b, photoUrls: ['second.jpg'] });
       await tap('Xem chi tiết Phòng số một');
-      expect(tree.root.findByType(Image).props.source.uri).toBe('updated.jpg');
+      expect(roomImages(tree)[0]).toBe('updated.jpg');
       await tap('Ảnh tiếp theo');
-      expect(tree.root.findByType(Image).props.source.uri).toBe('extra.jpg');
+      expect(roomImages(tree)[0]).toBe('extra.jpg');
       await tap('Quay lại so sánh');
-      expect(tree.root.findAllByType(Image).map(image => image.props.source.uri)).toEqual(['updated.jpg', 'second.jpg']);
+      expect(roomImages(tree)).toEqual(['updated.jpg', 'second.jpg']);
       await tap('Xem chi tiết Phòng số hai');
-      expect(tree.root.findByType(Image).props.source.uri).toBe('second.jpg');
+      expect(roomImages(tree)[0]).toBe('second.jpg');
       await tap('Quay lại so sánh');
       expect(visibleText(tree)).toContain('So sánh phòng');
       expect(api.detail.mock.calls).toEqual([['a'], ['b'], ['a'], ['b']]);
@@ -469,8 +651,8 @@ describe('public listing screens', () => {
     try {
       await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
       await press('Tối đa 3 triệu');
-      expect(tree.root.findByType(Image).props.source.uri).toBe('old-cover.png');
-      await press('Tin của tôi');
+      expect(roomImages(tree)[0]).toBe('old-cover.png');
+      await press('Quản lý');
       await press('Sửa tin');
       await press('Bỏ ảnh 1');
       await press('Chọn ảnh từ bộ sưu tập');
@@ -478,7 +660,7 @@ describe('public listing screens', () => {
       expect(update).toHaveBeenCalledWith('owner', before.id, expect.objectContaining({ photos }));
       api.list.mockResolvedValue([after]);
       await press('Tìm phòng');
-      expect(tree.root.findByType(Image).props.source.uri).toBe('new-cover.png');
+      expect(roomImages(tree)[0]).toBe('new-cover.png');
       expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ maxPrice: '3000000' }));
       expect(visibleText(tree)).not.toContain('Chưa có ảnh phòng');
     } finally {
@@ -497,7 +679,7 @@ describe('public listing screens', () => {
     api.list.mockClear().mockReturnValueOnce(refresh.promise);
     await press(listing.title);
     expect(visibleText(tree)).toContain('3,5 triệu');
-    await press('‹  Quay lại danh sách');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Quay lại danh sách phòng' }).props.onPress(); });
     expect(visibleText(tree)).not.toContain(listing.title);
     expect(api.list).toHaveBeenCalledWith(expect.objectContaining({ maxPrice: '3000000' }));
     await act(async () => { refresh.resolve([]); });
@@ -678,12 +860,12 @@ describe('public listing screens', () => {
     for (let i = 0; i < 2; i++) {
       act(() => { tree.root.findByProps({ accessibilityLabel: 'Ảnh tiếp theo' }).props.onPress(); });
     }
-    expect(tree.root.findByType(Image).props.source.uri).toBe('c');
+    expect(roomImages(tree)[0]).toBe('c');
     await act(async () => { pending.resolve({ ...listing, photoUrls: ['updated'] }); });
-    expect(tree.root.findByType(Image).props.source.uri).toBe('updated');
+    expect(roomImages(tree)[0]).toBe('updated');
     expect(visibleText(tree).replace(/,/g, '')).toContain('1 / 1');
-    await press('‹  Quay lại danh sách');
-    expect(tree.root.findByType(Image).props.source.uri).toBe('updated');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Quay lại danh sách phòng' }).props.onPress(); });
+    expect(roomImages(tree)[0]).toBe('updated');
   });
 
   it('blocks an inverted price range but allows equal bounds', async () => {
@@ -732,7 +914,7 @@ describe('public listing screens', () => {
     await press(shared.title);
     expect(visibleText(tree)).toContain('Chủ nhà đã xác minh');
     expect(visibleText(tree)).toContain('Ở ghép · Còn 1 chỗ');
-    await press('‹  Quay lại danh sách');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Quay lại danh sách phòng' }).props.onPress(); });
     expect(visibleText(tree)).toContain(shared.title);
     expect(tree.root.findByType(TextInput).props.value).toBe('Studio');
     await press('Tất cả');
@@ -749,7 +931,7 @@ describe('public listing screens', () => {
     api.list.mockResolvedValue([]);
     await press(shared.title);
     expect(visibleText(tree)).not.toContain('Ở ghép · Còn 1 chỗ');
-    await press('‹  Quay lại danh sách');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Quay lại danh sách phòng' }).props.onPress(); });
     expect(visibleText(tree)).toContain('Chưa có phòng phù hợp');
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ roommateOnly: true }));
   });
@@ -976,7 +1158,7 @@ describe('public listing screens', () => {
   it('navigates to sign-in when pressing the top-right Đăng nhập button on the home screen', async () => {
     api.list.mockResolvedValue([]);
     await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
-    await press('Đăng nhập');
+    await act(async () => { tree.root.findByProps({accessibilityLabel:'Đăng nhập'}).props.onPress(); });
     expect(tree.root.findByType(AuthScreen)).toBeDefined();
   });
 
@@ -991,7 +1173,7 @@ describe('public listing screens', () => {
     });
 
     await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
-    await press('Yêu cầu');
+    await press('Lịch xem');
     expect(visibleText(tree)).toContain('Đăng nhập để xem yêu cầu của bạn');
 
     await press('Đăng nhập');
@@ -1002,7 +1184,7 @@ describe('public listing screens', () => {
       auth.props.onSessionTokenChange('token-req');
     });
     expect(viewing.mine).toHaveBeenCalledWith('token-req', 0);
-    expect(visibleText(tree)).toContain('Yêu cầu của tôi');
+    expect(visibleText(tree)).toContain('Đã gửi');
     expect(visibleText(tree)).toContain('Bạn chưa gửi yêu cầu xem phòng nào.');
   });
 
@@ -1058,7 +1240,7 @@ describe('public listing screens', () => {
 
     try {
       await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
-      await press('Yêu cầu');
+      await press('Lịch xem');
       expect(visibleText(tree)).toContain('Phòng gần trường');
       expect(visibleText(tree)).toContain('Đang chờ');
 
@@ -1166,7 +1348,7 @@ describe('public listing screens', () => {
 
     try {
       await act(async () => { tree = ReactTestRenderer.create(<ListingApp />); });
-      await press('Yêu cầu');
+      await press('Lịch xem');
       await press('Xem thêm');
 
       const titles = tree.root

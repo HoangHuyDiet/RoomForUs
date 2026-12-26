@@ -13,6 +13,8 @@ type PublicListingResponse = {
   provinceCity: string;
   wardCommune: string;
   streetAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
@@ -33,6 +35,8 @@ function toListing(value: PublicListingResponse): Listing {
     provinceCity: value.provinceCity,
     wardCommune: value.wardCommune,
     streetAddress: value.streetAddress,
+    latitude: value.latitude,
+    longitude: value.longitude,
     monthlyRent: value.monthlyRent,
     areaM2: value.areaM2,
     maxOccupants: value.maxOccupants,

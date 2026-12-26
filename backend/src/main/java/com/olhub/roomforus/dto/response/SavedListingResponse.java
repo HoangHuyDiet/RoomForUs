@@ -11,5 +11,7 @@ public record SavedListingResponse(
         BigDecimal monthlyRent,
         BigDecimal areaM2,
         int maxOccupants,
+        boolean roommateWanted,
+        Integer availableSpots,
         String photoUrl) {
 }

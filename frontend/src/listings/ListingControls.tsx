@@ -1,18 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-export const colors = {
-  ink: '#173B32',
-  green: '#13745A',
-  greenDark: '#0D644D',
-  greenSoft: '#E9F4ED',
-  paper: '#F6F8F5',
-  white: '#FFFFFF',
-  muted: '#75867F',
-  line: '#E0E8E2',
-  subtle: '#F0F4F0',
-  warning: '#9A6820',
-};
+import { colors } from '../ui/colors';
+export { colors };
 
 export function ActionButton({
   label,

@@ -11,6 +11,11 @@ public final class MessageKeyConstant {
     public static final String SIGNED_IN = "auth.signed-in";
     public static final String PROFILE_LOADED = "auth.profile-loaded";
     public static final String PHONE_UPDATED = "auth.phone-updated";
+    public static final String RESET_CODE_SENT = "auth.reset-code-sent";
+    public static final String PASSWORD_RESET = "auth.password-reset";
+    public static final String RESET_CODE_INVALID = "auth.reset-code-invalid";
+    public static final String RESET_CODE_EXPIRED = "auth.reset-code-expired";
+    public static final String MAIL_DELIVERY_FAILED = "auth.mail-delivery-failed";
     public static final String LISTING_SUCCESS = "listing.success";
     public static final String LISTING_FORBIDDEN = "listing.forbidden";
     public static final String LISTING_NOT_FOUND = "listing.not-found";
@@ -33,6 +38,28 @@ public final class MessageKeyConstant {
     public static final String VIEWING_FORBIDDEN_OWNER_ACTION = "viewing.forbidden-owner-action";
     public static final String VIEWING_INVALID_STATUS = "viewing.invalid-status";
     public static final String LISTING_NOT_OPEN = "viewing.listing-not-open";
+    public static final String CHAT_LOADED = "chat.loaded";
+    public static final String CHAT_MESSAGE_SENT = "chat.message-sent";
+    public static final String CHAT_CONTACT_UPDATED = "chat.contact-updated";
+    public static final String CHAT_NOT_ACCEPTED = "chat.not-accepted";
+    public static final String CHAT_FORBIDDEN = "chat.forbidden";
+    public static final String CHAT_OWNER_PHONE_MISSING = "chat.owner-phone-missing";
+    public static final String INVOICE_CREATED = "invoice.created";
+    public static final String INVOICE_LOADED = "invoice.loaded";
+    public static final String INVOICE_NOT_FOUND = "invoice.not-found";
+    public static final String INVOICE_ALREADY_EXISTS = "invoice.already-exists";
+    public static final String INVOICE_INVALID_METER = "invoice.invalid-meter";
+    public static final String INVOICE_CONTRACT_ENDED = "invoice.contract-ended";
+    public static final String INVOICE_FORBIDDEN = "invoice.forbidden";
+    public static final String PAYMENT_CREATED = "payment.created";
+    public static final String PAYMENT_LOADED = "payment.loaded";
+    public static final String PAYMENT_UPDATED = "payment.updated";
+    public static final String PAYMENT_NOT_FOUND = "payment.not-found";
+    public static final String PAYMENT_FORBIDDEN = "payment.forbidden";
+    public static final String PAYMENT_ALREADY_COMPLETED = "payment.already-completed";
+    public static final String PAYMENT_IDEMPOTENCY_CONFLICT = "payment.idempotency-conflict";
+    public static final String PAYMENT_INVALID_SIGNATURE = "payment.invalid-signature";
+    public static final String PAYMENT_CONTRACT_ENDED = "payment.contract-ended";
 
     private MessageKeyConstant() {
     }

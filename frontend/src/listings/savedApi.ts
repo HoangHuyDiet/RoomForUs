@@ -10,6 +10,8 @@ type SavedListingResponse = {
   monthlyRent: number;
   areaM2: number;
   maxOccupants: number;
+  roommateWanted?: boolean;
+  availableSpots?: number | null;
   photoUrl: string | null;
 };
 
@@ -22,6 +24,8 @@ function toSummary(value: SavedListingResponse): ListingSummary {
     monthlyRent: value.monthlyRent,
     areaM2: value.areaM2,
     maxOccupants: value.maxOccupants,
+    roommateWanted: value.roommateWanted,
+    availableSpots: value.availableSpots,
     photoUrls: value.photoUrl ? [listingImageSource(value.photoUrl)] : [],
   };
 }

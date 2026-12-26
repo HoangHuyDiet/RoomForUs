@@ -1,3 +1,5 @@
+import { Icon, type IconName, Segments } from '../ui/Controls';
+import { colors } from '../ui/colors';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,19 +20,20 @@ import OwnerListingsScreen from '../listings/OwnerListingsScreen';
 import SentViewingRequestsScreen from '../listings/SentViewingRequestsScreen';
 import { OwnerVerificationScreen } from './OwnerVerificationScreen';
 import { TenantRentals } from '../feedback/TenantRentals';
+import PaymentHistoryScreen from '../payments/PaymentHistoryScreen';
 
 type Session = { token: string; user: User };
 
-const colors = {
-  ink: '#17352D',
-  muted: '#546961',
-  green: '#146B52',
-  soft: '#EAF4ED',
-  paper: '#F7F9F6',
-  white: '#FFFFFF',
-  border: '#DFE7E1',
-  error: '#A92827',
-};
+function AccountLink({ icon, label, busy, onPress }: {
+  icon:IconName;label:string;busy:boolean;onPress:()=>void;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={label}
+    onPress={onPress} disabled={busy} style={[styles.menuItem, busy && styles.disabled]}>
+    <Icon name={icon} size={18} />
+    <Text style={styles.menuText}>{label}</Text>
+    <Icon name="next" size={16} color={colors.muted} />
+  </Pressable>;
+}
 
 function Field({ label, ...props }: TextInputProps & { label: string }) {
   return (
@@ -77,6 +80,7 @@ export default function AuthScreen({
   sessionToken,
   onSessionTokenChange,
   externalNotice,
+  onExplore,
   showOwnerEntry = true,
   initialShowSentRequests = false,
   onConsumedSentRequests,
@@ -84,11 +88,16 @@ export default function AuthScreen({
   sessionToken?: string | null;
   onSessionTokenChange?: (token: string | null) => void;
   externalNotice?: string;
+  onExplore?: () => void;
   showOwnerEntry?: boolean;
   initialShowSentRequests?: boolean;
   onConsumedSentRequests?: () => void;
 }) {
   const [registering, setRegistering] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'request' | 'confirm' | null>(
+    null,
+  );
+  const [resetCode, setResetCode] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -106,6 +115,7 @@ export default function AuthScreen({
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [showVerification, setShowVerification] = useState(false);
   const [showRentals, setShowRentals] = useState(false);
+  const [showPayments, setShowPayments] = useState(false);
   const inFlight = useRef(false);
 
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -141,6 +151,7 @@ export default function AuthScreen({
     setPhoneDraft(null);
     setShowVerification(false);
     setShowRentals(false);
+    setShowPayments(false);
     setRestoreState('ready');
     onSessionTokenChange?.(null);
   }, [onSessionTokenChange]);
@@ -156,6 +167,7 @@ export default function AuthScreen({
         setShowSentRequests(false);
         setShowVerification(false);
         setShowRentals(false);
+        setShowPayments(false);
       }
       return;
     }
@@ -189,11 +201,103 @@ export default function AuthScreen({
 
   function changeMode(next: boolean) {
     setRegistering(next);
+    setForgotStep(null);
+    setResetCode('');
     setPassword('');
     setConfirmation('');
     setShowPassword(false);
     setError('');
     setNotice('');
+  }
+
+  function openForgotPassword() {
+    setRegistering(false);
+    setForgotStep('request');
+    setResetCode('');
+    setPassword('');
+    setConfirmation('');
+    setShowPassword(false);
+    setError('');
+    setNotice('');
+  }
+
+  async function requestResetCode() {
+    if (inFlight.current) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Vui lòng nhập email hợp lệ để nhận mã khôi phục.');
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await authApi.forgotPassword(trimmedEmail);
+      if (!mounted.current) return;
+      setForgotStep('confirm');
+      setNotice(
+        'Nếu email đã được đăng ký, mã khôi phục 6 chữ số đã được gửi tới hộp thư của bạn.',
+      );
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(
+        failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
+      );
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function submitResetPassword() {
+    if (inFlight.current) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    const trimmedEmail = email.trim();
+    const trimmedCode = resetCode.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Vui lòng nhập email hợp lệ.');
+      return;
+    }
+    if (!/^\d{6}$/.test(trimmedCode)) {
+      setError('Mã khôi phục phải gồm đúng 6 chữ số.');
+      return;
+    }
+    if (password.length < 8 || password !== confirmation) {
+      setError(
+        password.length < 8
+          ? 'Mật khẩu mới cần ít nhất 8 ký tự.'
+          : 'Hai mật khẩu chưa khớp.',
+      );
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await authApi.resetPassword({
+        email: trimmedEmail,
+        code: trimmedCode,
+        newPassword: password,
+      });
+      if (!mounted.current) return;
+      changeMode(false);
+      setNotice(
+        'Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.',
+      );
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(
+        failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
+      );
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
   }
 
   async function submit() {
@@ -384,6 +488,17 @@ export default function AuthScreen({
     );
   }
 
+  if (session && showPayments) {
+    return (
+      <PaymentHistoryScreen
+        key={session.token}
+        token={session.token}
+        onBack={() => setShowPayments(false)}
+        onExpired={expireSession}
+      />
+    );
+  }
+
   if (session && showRentals) {
     return <TenantRentals key={session.token} token={session.token}
       onBack={() => setShowRentals(false)} onExpired={expireSession} />;
@@ -423,16 +538,20 @@ export default function AuthScreen({
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.brand}>RoomForUs</Text>
+
         {session ? (
           <>
             <Text accessibilityRole="header" style={styles.title}>
               Tài khoản
             </Text>
             <View style={styles.profile}>
+              <View style={styles.avatar}><Text style={styles.link}>{session.user.fullName.trim().split(/\s+/).slice(-2).map(word => word[0]).join('').toUpperCase()}</Text></View>
+              <View style={styles.identity}>
               <Text style={styles.name}>{session.user.fullName}</Text>
               <Text style={styles.description}>{session.user.email}</Text>
+              </View>
             </View>
+            <Text style={styles.section}>Hồ sơ và bảo mật</Text>
             <Field
               label="Số điện thoại"
               placeholder="Nhập số điện thoại"
@@ -452,7 +571,7 @@ export default function AuthScreen({
             {phoneDraft !== null ? (
               <PrimaryAction label="Lưu số điện thoại" busy={busy} onPress={savePhone} />
             ) : null}
-            <PrimaryAction label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
+            <AccountLink icon="user" label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
             {passwordChange ? (
               <>
                 <Field label="Mật khẩu hiện tại" value={passwordChange.current}
@@ -468,36 +587,162 @@ export default function AuthScreen({
                 <PrimaryAction label="Hủy đổi mật khẩu" busy={busy} onPress={() => setPasswordChange(null)} />
               </>
             ) : (
-              <PrimaryAction label="Đổi mật khẩu" busy={busy}
+              <AccountLink icon="key" label="Đổi mật khẩu" busy={busy}
                 onPress={() => setPasswordChange({ current: '', next: '', repeat: '' })} />
             )}
-            <PrimaryAction label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
-            <PrimaryAction label="Hợp đồng của tôi" busy={busy} onPress={() => setShowRentals(true)} />
-            <PrimaryAction label="Xác minh chủ nhà" busy={busy} onPress={() => setShowVerification(true)} />
+            <Text style={styles.section}>Hoạt động của tôi</Text>
+            <AccountLink icon="date" label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
+            <AccountLink icon="doc" label="Hợp đồng của tôi" busy={busy} onPress={() => setShowRentals(true)} />
+            <AccountLink icon="pay" label="Lịch sử thanh toán" busy={busy} onPress={() => setShowPayments(true)} />
+            <AccountLink icon="shield" label="Xác minh chủ nhà" busy={busy} onPress={() => setShowVerification(true)} />
             {showOwnerEntry ? (
-              <PrimaryAction label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
+              <AccountLink icon="home" label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
             ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Đăng xuất"
               disabled={busy}
               onPress={signOut}
-              style={styles.secondary}
+              style={[styles.secondary,styles.logout]}
             >
-              <Text style={styles.link}>Đăng xuất</Text>
+              <Text style={styles.logoutText}>Đăng xuất</Text>
+            </Pressable>
+          </>
+        ) : forgotStep ? (
+          <>
+            <View style={styles.intro}>
+              <View style={styles.avatar}><Icon name="key" size={26} /></View>
+              <Text accessibilityRole="header" style={styles.title}>
+                Quên mật khẩu
+              </Text>
+              <Text style={styles.description}>
+                {forgotStep === 'request'
+                  ? 'Nhập email đã đăng ký để nhận mã khôi phục 6 chữ số.'
+                  : 'Nhập mã 6 chữ số vừa nhận qua email và đặt mật khẩu mới.'}
+              </Text>
+            </View>
+            <Field
+              label="Email"
+              placeholder="Nhập email"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              keyboardType="email-address"
+              maxLength={254}
+              editable={!busy}
+            />
+            {forgotStep === 'confirm' ? (
+              <>
+                <Field
+                  label="Mã khôi phục"
+                  placeholder="Nhập 6 chữ số"
+                  value={resetCode}
+                  onChangeText={setResetCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  editable={!busy}
+                />
+                <Field
+                  label="Mật khẩu mới"
+                  placeholder="Ít nhất 8 ký tự"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoComplete="new-password"
+                  editable={!busy}
+                />
+                <Field
+                  label="Xác nhận mật khẩu mới"
+                  placeholder="Nhập lại mật khẩu mới"
+                  value={confirmation}
+                  onChangeText={setConfirmation}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoComplete="new-password"
+                  editable={!busy}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => setShowPassword(!showPassword)}
+                  style={styles.toggle}
+                >
+                  <Text style={styles.link}>
+                    {showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            ) : null}
+            {notice ? (
+              <Text accessibilityRole="alert" style={styles.notice}>
+                {notice}
+              </Text>
+            ) : null}
+            <PrimaryAction
+              label={
+                forgotStep === 'request'
+                  ? 'Gửi mã khôi phục'
+                  : 'Đặt lại mật khẩu'
+              }
+              busy={busy}
+              onPress={
+                forgotStep === 'request'
+                  ? requestResetCode
+                  : submitResetPassword
+              }
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                forgotStep === 'request'
+                  ? 'Đã có mã khôi phục'
+                  : 'Gửi lại mã khôi phục'
+              }
+              disabled={busy}
+              style={styles.secondary}
+              onPress={() => {
+                if (forgotStep === 'request') {
+                  setError('');
+                  setForgotStep('confirm');
+                } else {
+                  requestResetCode();
+                }
+              }}
+            >
+              <Text style={styles.link}>
+                {forgotStep === 'request'
+                  ? 'Đã có mã? Nhập mã ngay'
+                  : 'Gửi lại mã khôi phục'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Quay lại đăng nhập"
+              disabled={busy}
+              style={styles.secondary}
+              onPress={() => changeMode(false)}
+            >
+              <Text style={styles.link}>Quay lại đăng nhập</Text>
             </Pressable>
           </>
         ) : (
           <>
-            <View style={styles.intro}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {registering ? 'Tạo tài khoản' : 'Tìm chỗ ở.\nThêm an tâm.'}
-              </Text>
-              <Text style={styles.description}>
-                {registering
-                  ? 'Một tài khoản để tìm phòng và đăng tin.'
-                  : 'Đăng nhập để tìm căn phòng hợp với bạn.'}
-              </Text>
+            <View style={styles.welcome}>
+              <View style={styles.logo}><Icon name="house" size={34} color={colors.white} /></View>
+              <Text accessibilityRole="header" style={styles.title}>RoomForUs</Text>
+              <Text style={styles.description}>Một căn phòng, một khởi đầu mới.</Text>
+            </View>
+            <View style={styles.modes}>
+              <Segments labels={['Đăng nhập','Đăng ký']} second={registering}
+                onChange={value => { if (!busy && value !== registering) changeMode(value); }} />
             </View>
             {registering ? (
               <Field
@@ -569,19 +814,20 @@ export default function AuthScreen({
               busy={busy}
               onPress={submit}
             />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                registering ? 'Quay lại đăng nhập' : 'Đăng ký ngay'
-              }
-              disabled={busy}
-              style={styles.secondary}
-              onPress={() => changeMode(!registering)}
-            >
-              <Text style={styles.link}>
-                {registering ? 'Quay lại đăng nhập' : 'Đăng ký ngay'}
-              </Text>
-            </Pressable>
+            {!registering ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Quên mật khẩu"
+                disabled={busy}
+                style={styles.secondary}
+                onPress={openForgotPassword}
+              >
+                <Text style={styles.link}>Quên mật khẩu?</Text>
+              </Pressable>
+            ) : null}
+            {onExplore && <Pressable accessibilityRole="button" disabled={busy} style={styles.explore} onPress={onExplore}>
+              <Text style={styles.link}>Tiếp tục tìm phòng</Text>
+            </Pressable>}
           </>
         )}
       </ScrollView>
@@ -593,23 +839,28 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   content: {
     paddingHorizontal: 24,
-    paddingTop: 30,
+    paddingTop: 16,
     paddingBottom: 30,
     flexGrow: 1,
   },
-  brand: {
-    color: colors.green,
-    fontSize: 24,
-    fontWeight: '800',
-    marginBottom: 28,
-  },
+  welcome:{alignItems:'center',paddingVertical:24},
+  logo:{height:62,width:62,borderRadius:19,backgroundColor:colors.green,alignItems:'center',justifyContent:'center',marginBottom:14},
+  modes:{marginBottom:22},
+  identity:{flex:1},
+  avatar:{height:54,width:54,borderRadius:27,backgroundColor:colors.greenSoft,justifyContent:'center',alignItems:'center'},
+  section:{fontWeight:'700',fontSize:17,color:colors.ink,marginTop:16,marginBottom:12},
+  menuItem:{backgroundColor:colors.white,borderWidth:1,borderColor:colors.line,borderRadius:12,flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:14,minHeight:52,marginBottom:8},
+  menuText:{flex:1,color:colors.ink,fontWeight:'600',fontSize:15},
+  logout:{backgroundColor:'#FCEAE7',borderRadius:12,marginTop:20},
+  logoutText:{fontSize:15,color:colors.error,fontWeight:'700'},
+  explore:{backgroundColor:colors.white,minHeight:48,justifyContent:'center',alignItems:'center',borderRadius:12,borderWidth:1,borderColor:colors.line},
   intro: {
-    backgroundColor: colors.soft,
+    backgroundColor: colors.greenSoft,
     borderRadius: 20,
     padding: 20,
     marginBottom: 28,
   },
-  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', color: colors.ink },
+  title: { fontSize: 28, lineHeight: 38, fontWeight: '800', color: colors.ink },
   description: {
     color: colors.muted,
     fontSize: 15,
@@ -626,7 +877,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 52,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     borderRadius: 14,
     color: colors.ink,
     backgroundColor: colors.white,
@@ -659,11 +910,12 @@ const styles = StyleSheet.create({
   error: { color: colors.error, marginBottom: 12, fontSize: 14 },
   notice: { color: colors.green, marginBottom: 12, fontSize: 14 },
   profile: {
+    flexDirection:'row',alignItems:'center',gap:12,marginTop:18,
     padding: 20,
     marginVertical: 24,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     backgroundColor: colors.white,
   },
   name: { color: colors.ink, fontSize: 20, fontWeight: '700' },
@@ -736,7 +988,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     alignItems: 'center',
     justifyContent: 'center',
   },

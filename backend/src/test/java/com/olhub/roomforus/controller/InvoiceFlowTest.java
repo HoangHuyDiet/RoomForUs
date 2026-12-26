@@ -1,0 +1,208 @@
+package com.olhub.roomforus.controller;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.olhub.roomforus.entity.Listing;
+import com.olhub.roomforus.entity.RentalContract;
+import com.olhub.roomforus.entity.User;
+import com.olhub.roomforus.repository.ListingRepository;
+import com.olhub.roomforus.repository.RentalContractRepository;
+import com.olhub.roomforus.repository.UserRepository;
+import com.olhub.roomforus.security.JwtService;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+@SpringBootTest(properties = "app.storage.enabled=false")
+@AutoConfigureMockMvc
+@Transactional
+class InvoiceFlowTest {
+
+    @Autowired private MockMvc http;
+    @Autowired private ObjectMapper json;
+    @Autowired private UserRepository users;
+    @Autowired private ListingRepository listings;
+    @Autowired private RentalContractRepository contracts;
+    @Autowired private JwtService jwt;
+
+    @Test
+    void ownerCreatesInvoiceAndOnlyOwnerAndTenantCanViewIt() throws Exception {
+        UUID ownerId = userId("Chủ phòng");
+        UUID tenantId = userId("Người thuê A");
+        UUID outsiderId = userId("Người ngoài");
+        Listing listing = listing(ownerId, "Phòng ban công sáng");
+        RentalContract contract = contract(listing.getId(), tenantId, BigDecimal.valueOf(3_200_000), null);
+
+        String payload = """
+                {
+                  "billingMonth": "2026-12",
+                  "electricStart": 120,
+                  "electricEnd": 170,
+                  "electricUnitPrice": 3500,
+                  "waterStart": 15,
+                  "waterEnd": 20,
+                  "waterUnitPrice": 18000,
+                  "dueDate": "2027-01-05",
+                  "note": "Tiền phòng tháng 12"
+                }
+                """;
+
+        // Tenant and outsider cannot create invoice
+        http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
+                        .header("Authorization", bearer(tenantId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden());
+
+        // Owner creates invoice -> 201 with server-computed totals (3,200,000 + 50*3500 + 5*18000 = 3,465,000)
+        String body = http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.billingMonth").value("2026-12"))
+                .andExpect(jsonPath("$.data.roomRent").value(3200000))
+                .andExpect(jsonPath("$.data.electricUsage").value(50))
+                .andExpect(jsonPath("$.data.electricAmount").value(175000))
+                .andExpect(jsonPath("$.data.waterUsage").value(5))
+                .andExpect(jsonPath("$.data.waterAmount").value(90000))
+                .andExpect(jsonPath("$.data.totalAmount").value(3465000))
+                .andExpect(jsonPath("$.data.status").value("UNPAID"))
+                .andReturn().getResponse().getContentAsString();
+        String invoiceId = json.readTree(body).path("data").path("id").asText();
+
+        // Duplicate month is rejected with 409
+        http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVOICE_ALREADY_EXISTS"));
+
+        // Owner & tenant can view contract invoices and detail
+        for (UUID allowed : new UUID[] {ownerId, tenantId}) {
+            http.perform(get("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
+                            .header("Authorization", bearer(allowed)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].id").value(invoiceId));
+
+            http.perform(get("/api/v1/invoices/" + invoiceId)
+                            .header("Authorization", bearer(allowed)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalAmount").value(3465000));
+        }
+
+        // Tenant sees invoice in /me/invoices; outsider sees empty list and 403 on contract/detail
+        http.perform(get("/api/v1/me/invoices").header("Authorization", bearer(tenantId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].listingTitle").value("Phòng ban công sáng"));
+
+        http.perform(get("/api/v1/me/invoices").header("Authorization", bearer(outsiderId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        http.perform(get("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
+                        .header("Authorization", bearer(outsiderId)))
+                .andExpect(status().isForbidden());
+
+        http.perform(get("/api/v1/invoices/" + invoiceId)
+                        .header("Authorization", bearer(outsiderId)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void rejectsInvalidMeterReadingsAndEndedContract() throws Exception {
+        UUID ownerId = userId("Chủ phòng");
+        UUID tenantId = userId("Người thuê");
+        Listing listing = listing(ownerId, "Phòng kiểm tra");
+        RentalContract active = contract(listing.getId(), tenantId, BigDecimal.valueOf(2_500_000), null);
+
+        http.perform(post("/api/v1/rental-contracts/" + active.getId() + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "billingMonth": "2026-12",
+                                  "electricStart": 200,
+                                  "electricEnd": 150,
+                                  "electricUnitPrice": 3500,
+                                  "waterStart": 10,
+                                  "waterEnd": 12,
+                                  "waterUnitPrice": 15000
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_INVALID_METER"));
+
+        RentalContract ended = contract(listing.getId(), tenantId, BigDecimal.valueOf(2_500_000), Instant.now());
+        http.perform(post("/api/v1/rental-contracts/" + ended.getId() + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "billingMonth": "2026-12",
+                                  "electricStart": 100,
+                                  "electricEnd": 120,
+                                  "electricUnitPrice": 3500,
+                                  "waterStart": 10,
+                                  "waterEnd": 12,
+                                  "waterUnitPrice": 15000
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+    }
+
+    private Listing listing(UUID ownerId, String title) {
+        Listing listing = new Listing();
+        listing.setOwnerId(ownerId);
+        listing.setTitle(title);
+        listing.setDescription("Mô tả");
+        listing.setProvinceCity("TP. Hồ Chí Minh");
+        listing.setWardCommune("Phường Linh Trung");
+        listing.setStreetAddress("12 đường số 8");
+        listing.setMonthlyRent(BigDecimal.valueOf(3_200_000));
+        listing.setAreaM2(BigDecimal.valueOf(24));
+        listing.setMaxOccupants(2);
+        listing.setFurnished(true);
+        listing.setPetsAllowed(false);
+        listing.setStatus(Listing.Status.PUBLISHED);
+        return listings.saveAndFlush(listing);
+    }
+
+    private RentalContract contract(UUID listingId, UUID tenantId, BigDecimal rent, Instant endedAt) {
+        RentalContract contract = new RentalContract();
+        contract.setListingId(listingId);
+        contract.setTenantId(tenantId);
+        contract.setStartsOn(LocalDate.of(2026, 12, 1));
+        contract.setMonthlyRent(rent);
+        contract.setEndedAt(endedAt);
+        return contracts.saveAndFlush(contract);
+    }
+
+    private UUID userId(String fullName) {
+        User user = new User();
+        user.setFullName(fullName);
+        user.setEmail(UUID.randomUUID() + "@example.test");
+        user.setPasswordHash("unused");
+        return users.saveAndFlush(user).getId();
+    }
+
+    private String bearer(UUID userId) {
+        return "Bearer " + jwt.issueToken(userId);
+    }
+}

@@ -83,6 +83,8 @@ public class SavedListingServiceImpl implements SavedListingService {
                 listing.getMonthlyRent(),
                 listing.getAreaM2(),
                 listing.getMaxOccupants(),
+                listing.getAvailableSpots() != null,
+                listing.getAvailableSpots(),
                 photoUrl);
     }
 }

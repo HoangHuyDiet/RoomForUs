@@ -58,11 +58,17 @@ public class SecurityConfig {
                     json.writeValue(response.getOutputStream(), ResponseGeneral.error("AUTH_UNAUTHORIZED", message));
                 }))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/auth/register",
+                                "/api/v1/auth/login",
+                                "/api/v1/auth/forgot-password",
+                                "/api/v1/auth/reset-password").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/listings").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/listings/{id}").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/listings/{id}/reviews").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/listing-images/{id}").permitAll()
+                        .requestMatchers("/ws/viewing-chat/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/payments/vnpay/return", "/api/v1/payments/vnpay/ipn").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(new JwtAuthenticationFilter(jwtService), UsernamePasswordAuthenticationFilter.class)

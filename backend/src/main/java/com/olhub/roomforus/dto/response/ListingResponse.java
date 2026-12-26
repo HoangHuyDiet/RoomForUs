@@ -12,6 +12,8 @@ public record ListingResponse(
         String provinceCity,
         String wardCommune,
         String streetAddress,
+        Double latitude,
+        Double longitude,
         BigDecimal monthlyRent,
         BigDecimal areaM2,
         Integer maxOccupants,

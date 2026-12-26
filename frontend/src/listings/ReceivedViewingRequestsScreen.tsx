@@ -1,3 +1,4 @@
+import { EmptyPanel } from '../ui/Controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -20,6 +21,7 @@ import {
   viewingStatusBadgeColors,
   viewingStatusLabels,
 } from './viewingFormat';
+import ViewingChatScreen from './ViewingChatScreen';
 
 type Props = {
   token: string;
@@ -87,6 +89,7 @@ export default function ReceivedViewingRequestsScreen({
   bottomInset = 0,
 }: Props) {
   const [items, setItems] = useState<ViewingRequest[]>([]);
+  const [chatRequestId, setChatRequestId] = useState<string | null>(null);
   const [nextPage, setNextPage] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -226,6 +229,7 @@ export default function ReceivedViewingRequestsScreen({
   }, [fetchPage, run]);
 
   useEffect(() => {
+    if (chatRequestId) return;
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
@@ -236,7 +240,7 @@ export default function ReceivedViewingRequestsScreen({
       },
     );
     return () => subscription.remove();
-  }, [onBack]);
+  }, [chatRequestId, onBack]);
 
   function handleDecision(item: ViewingRequest, status: 'ACCEPTED' | 'REJECTED') {
     const perform = () =>
@@ -291,6 +295,20 @@ export default function ReceivedViewingRequestsScreen({
 
   const currentListingStatus = items[0]?.listingStatus ?? listing.status;
 
+  if (chatRequestId) {
+    return (
+      <ViewingChatScreen
+        key={chatRequestId}
+        token={token}
+        viewingRequestId={chatRequestId}
+        onBack={() => setChatRequestId(null)}
+        onExpired={onExpired}
+        topInset={topInset}
+        bottomInset={bottomInset}
+      />
+    );
+  }
+
   return (
     <View style={styles.screen}>
       <ScrollView
@@ -311,7 +329,7 @@ export default function ReceivedViewingRequestsScreen({
                 true,
               )
             }
-            colors={['#146B52']}
+            colors={['#106C54']}
           />
         }
       >
@@ -343,9 +361,9 @@ export default function ReceivedViewingRequestsScreen({
             {error}
           </Text>
         ) : null}
-        {busy && !refreshing ? <ActivityIndicator color="#146B52" /> : null}
+        {busy && !refreshing ? <ActivityIndicator color="#106C54" /> : null}
         {!busy && !error && items.length === 0 ? (
-          <Text style={styles.muted}>Tin này chưa có yêu cầu xem phòng nào.</Text>
+          <EmptyPanel icon="date" message="Tin này chưa có yêu cầu xem phòng nào." hint="Yêu cầu mới sẽ hiện ở đây để bạn xác nhận hoặc từ chối." />
         ) : null}
         {items.map(item => {
           const badgeColors = viewingStatusBadgeColors[item.status];
@@ -402,6 +420,15 @@ export default function ReceivedViewingRequestsScreen({
                   </View>
                 </>
               ) : null}
+              {item.status === 'ACCEPTED' ? (
+                <View style={styles.actions}>
+                  <Action
+                    label="Nhắn tin & Liên hệ"
+                    disabled={busy}
+                    onPress={() => setChatRequestId(item.id)}
+                  />
+                </View>
+              ) : null}
             </View>
           );
         })}
@@ -433,7 +460,7 @@ export default function ReceivedViewingRequestsScreen({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F7F9F6' },
+  screen: { flex: 1, backgroundColor: '#F6F8F5' },
   content: { paddingHorizontal: 22, gap: 16 },
   back: {
     alignSelf: 'flex-start',
@@ -442,17 +469,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 4,
   },
-  title: { fontSize: 30, fontWeight: '800', color: '#17352D' },
+  title: { fontSize: 30, fontWeight: '800', color: '#15372F' },
   summary: {
     padding: 16,
     gap: 6,
     borderRadius: 16,
-    backgroundColor: '#EAF4ED',
+    backgroundColor: '#E2F3E9',
   },
   summaryBadge: {
     alignSelf: 'flex-start',
     backgroundColor: '#FFFFFF',
-    color: '#17352D',
+    color: '#15372F',
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
@@ -464,13 +491,13 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: '#146B52',
+    backgroundColor: '#106C54',
     alignItems: 'center',
   },
   outline: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#DFE7E1',
+    borderColor: '#DFE8E1',
   },
   danger: {
     backgroundColor: '#FFFFFF',
@@ -479,8 +506,8 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: '#FFFFFF', fontWeight: '700' },
   dangerText: { color: '#A92827', fontWeight: '700' },
-  link: { color: '#146B52', fontWeight: '700' },
-  muted: { color: '#546961' },
+  link: { color: '#106C54', fontWeight: '700' },
+  muted: { color: '#536D63' },
   disabled: { opacity: 0.6 },
   card: {
     padding: 16,
@@ -488,7 +515,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#DFE7E1',
+    borderColor: '#DFE8E1',
   },
   badge: {
     alignSelf: 'flex-start',
@@ -499,9 +526,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     overflow: 'hidden',
   },
-  name: { fontSize: 18, fontWeight: '700', color: '#17352D' },
-  detail: { color: '#17352D', fontWeight: '600' },
-  note: { color: '#546961', fontStyle: 'italic' },
+  name: { fontSize: 18, fontWeight: '700', color: '#15372F' },
+  detail: { color: '#15372F', fontWeight: '600' },
+  note: { color: '#536D63', fontStyle: 'italic' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 6 },
   error: { color: '#A92827', fontWeight: '600' },
 });
