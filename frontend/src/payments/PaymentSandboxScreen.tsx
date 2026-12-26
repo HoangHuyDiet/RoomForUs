@@ -223,6 +223,7 @@ export default function PaymentSandboxScreen({
           Thanh toán & Đặt cọc
         </Text>
         <Text style={styles.subtitle}>{title}</Text>
+        <Text style={styles.sandbox}>Môi trường thử nghiệm VNPay. Không chuyển tiền thật.</Text>
 
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -425,6 +426,7 @@ export default function PaymentSandboxScreen({
 }
 
 const styles = StyleSheet.create({
+  sandbox:{backgroundColor:'#FFF0D5',padding:14,borderRadius:12,color:'#864408',lineHeight:20,fontWeight:'600'},
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: 20, gap: 14, paddingBottom: 40 },
   title: { color: colors.ink, fontSize: 26, fontWeight: '800' },

@@ -1,3 +1,5 @@
+import { Icon, type IconName, Segments } from '../ui/Controls';
+import { colors } from '../ui/colors';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,16 +24,16 @@ import PaymentHistoryScreen from '../payments/PaymentHistoryScreen';
 
 type Session = { token: string; user: User };
 
-const colors = {
-  ink: '#17352D',
-  muted: '#546961',
-  green: '#146B52',
-  soft: '#EAF4ED',
-  paper: '#F7F9F6',
-  white: '#FFFFFF',
-  border: '#DFE7E1',
-  error: '#A92827',
-};
+function AccountLink({ icon, label, busy, onPress }: {
+  icon:IconName;label:string;busy:boolean;onPress:()=>void;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={label}
+    onPress={onPress} disabled={busy} style={[styles.menuItem, busy && styles.disabled]}>
+    <Icon name={icon} size={18} />
+    <Text style={styles.menuText}>{label}</Text>
+    <Icon name="next" size={16} color={colors.muted} />
+  </Pressable>;
+}
 
 function Field({ label, ...props }: TextInputProps & { label: string }) {
   return (
@@ -78,6 +80,7 @@ export default function AuthScreen({
   sessionToken,
   onSessionTokenChange,
   externalNotice,
+  onExplore,
   showOwnerEntry = true,
   initialShowSentRequests = false,
   onConsumedSentRequests,
@@ -85,6 +88,7 @@ export default function AuthScreen({
   sessionToken?: string | null;
   onSessionTokenChange?: (token: string | null) => void;
   externalNotice?: string;
+  onExplore?: () => void;
   showOwnerEntry?: boolean;
   initialShowSentRequests?: boolean;
   onConsumedSentRequests?: () => void;
@@ -534,16 +538,20 @@ export default function AuthScreen({
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.brand}>RoomForUs</Text>
+
         {session ? (
           <>
             <Text accessibilityRole="header" style={styles.title}>
               Tài khoản
             </Text>
             <View style={styles.profile}>
+              <View style={styles.avatar}><Text style={styles.link}>{session.user.fullName.trim().split(/\s+/).slice(-2).map(word => word[0]).join('').toUpperCase()}</Text></View>
+              <View style={styles.identity}>
               <Text style={styles.name}>{session.user.fullName}</Text>
               <Text style={styles.description}>{session.user.email}</Text>
+              </View>
             </View>
+            <Text style={styles.section}>Hồ sơ và bảo mật</Text>
             <Field
               label="Số điện thoại"
               placeholder="Nhập số điện thoại"
@@ -563,7 +571,7 @@ export default function AuthScreen({
             {phoneDraft !== null ? (
               <PrimaryAction label="Lưu số điện thoại" busy={busy} onPress={savePhone} />
             ) : null}
-            <PrimaryAction label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
+            <AccountLink icon="user" label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
             {passwordChange ? (
               <>
                 <Field label="Mật khẩu hiện tại" value={passwordChange.current}
@@ -579,29 +587,31 @@ export default function AuthScreen({
                 <PrimaryAction label="Hủy đổi mật khẩu" busy={busy} onPress={() => setPasswordChange(null)} />
               </>
             ) : (
-              <PrimaryAction label="Đổi mật khẩu" busy={busy}
+              <AccountLink icon="key" label="Đổi mật khẩu" busy={busy}
                 onPress={() => setPasswordChange({ current: '', next: '', repeat: '' })} />
             )}
-            <PrimaryAction label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
-            <PrimaryAction label="Hợp đồng của tôi" busy={busy} onPress={() => setShowRentals(true)} />
-            <PrimaryAction label="Lịch sử thanh toán" busy={busy} onPress={() => setShowPayments(true)} />
-            <PrimaryAction label="Xác minh chủ nhà" busy={busy} onPress={() => setShowVerification(true)} />
+            <Text style={styles.section}>Hoạt động của tôi</Text>
+            <AccountLink icon="date" label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
+            <AccountLink icon="doc" label="Hợp đồng của tôi" busy={busy} onPress={() => setShowRentals(true)} />
+            <AccountLink icon="pay" label="Lịch sử thanh toán" busy={busy} onPress={() => setShowPayments(true)} />
+            <AccountLink icon="shield" label="Xác minh chủ nhà" busy={busy} onPress={() => setShowVerification(true)} />
             {showOwnerEntry ? (
-              <PrimaryAction label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
+              <AccountLink icon="home" label="Tin của tôi" busy={busy} onPress={() => setShowListings(true)} />
             ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Đăng xuất"
               disabled={busy}
               onPress={signOut}
-              style={styles.secondary}
+              style={[styles.secondary,styles.logout]}
             >
-              <Text style={styles.link}>Đăng xuất</Text>
+              <Text style={styles.logoutText}>Đăng xuất</Text>
             </Pressable>
           </>
         ) : forgotStep ? (
           <>
             <View style={styles.intro}>
+              <View style={styles.avatar}><Icon name="key" size={26} /></View>
               <Text accessibilityRole="header" style={styles.title}>
                 Quên mật khẩu
               </Text>
@@ -725,15 +735,14 @@ export default function AuthScreen({
           </>
         ) : (
           <>
-            <View style={styles.intro}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {registering ? 'Tạo tài khoản' : 'Tìm chỗ ở.\nThêm an tâm.'}
-              </Text>
-              <Text style={styles.description}>
-                {registering
-                  ? 'Một tài khoản để tìm phòng và đăng tin.'
-                  : 'Đăng nhập để tìm căn phòng hợp với bạn.'}
-              </Text>
+            <View style={styles.welcome}>
+              <View style={styles.logo}><Icon name="house" size={34} color={colors.white} /></View>
+              <Text accessibilityRole="header" style={styles.title}>RoomForUs</Text>
+              <Text style={styles.description}>Một căn phòng, một khởi đầu mới.</Text>
+            </View>
+            <View style={styles.modes}>
+              <Segments labels={['Đăng nhập','Đăng ký']} second={registering}
+                onChange={value => { if (!busy && value !== registering) changeMode(value); }} />
             </View>
             {registering ? (
               <Field
@@ -816,19 +825,9 @@ export default function AuthScreen({
                 <Text style={styles.link}>Quên mật khẩu?</Text>
               </Pressable>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                registering ? 'Quay lại đăng nhập' : 'Đăng ký ngay'
-              }
-              disabled={busy}
-              style={styles.secondary}
-              onPress={() => changeMode(!registering)}
-            >
-              <Text style={styles.link}>
-                {registering ? 'Quay lại đăng nhập' : 'Đăng ký ngay'}
-              </Text>
-            </Pressable>
+            {onExplore && <Pressable accessibilityRole="button" disabled={busy} style={styles.explore} onPress={onExplore}>
+              <Text style={styles.link}>Tiếp tục tìm phòng</Text>
+            </Pressable>}
           </>
         )}
       </ScrollView>
@@ -840,23 +839,28 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
   content: {
     paddingHorizontal: 24,
-    paddingTop: 30,
+    paddingTop: 16,
     paddingBottom: 30,
     flexGrow: 1,
   },
-  brand: {
-    color: colors.green,
-    fontSize: 24,
-    fontWeight: '800',
-    marginBottom: 28,
-  },
+  welcome:{alignItems:'center',paddingVertical:24},
+  logo:{height:62,width:62,borderRadius:19,backgroundColor:colors.green,alignItems:'center',justifyContent:'center',marginBottom:14},
+  modes:{marginBottom:22},
+  identity:{flex:1},
+  avatar:{height:54,width:54,borderRadius:27,backgroundColor:colors.greenSoft,justifyContent:'center',alignItems:'center'},
+  section:{fontWeight:'700',fontSize:17,color:colors.ink,marginTop:16,marginBottom:12},
+  menuItem:{backgroundColor:colors.white,borderWidth:1,borderColor:colors.line,borderRadius:12,flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:14,minHeight:52,marginBottom:8},
+  menuText:{flex:1,color:colors.ink,fontWeight:'600',fontSize:15},
+  logout:{backgroundColor:'#FCEAE7',borderRadius:12,marginTop:20},
+  logoutText:{fontSize:15,color:colors.error,fontWeight:'700'},
+  explore:{backgroundColor:colors.white,minHeight:48,justifyContent:'center',alignItems:'center',borderRadius:12,borderWidth:1,borderColor:colors.line},
   intro: {
-    backgroundColor: colors.soft,
+    backgroundColor: colors.greenSoft,
     borderRadius: 20,
     padding: 20,
     marginBottom: 28,
   },
-  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', color: colors.ink },
+  title: { fontSize: 28, lineHeight: 38, fontWeight: '800', color: colors.ink },
   description: {
     color: colors.muted,
     fontSize: 15,
@@ -873,7 +877,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 52,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     borderRadius: 14,
     color: colors.ink,
     backgroundColor: colors.white,
@@ -906,11 +910,12 @@ const styles = StyleSheet.create({
   error: { color: colors.error, marginBottom: 12, fontSize: 14 },
   notice: { color: colors.green, marginBottom: 12, fontSize: 14 },
   profile: {
+    flexDirection:'row',alignItems:'center',gap:12,marginTop:18,
     padding: 20,
     marginVertical: 24,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     backgroundColor: colors.white,
   },
   name: { color: colors.ink, fontSize: 20, fontWeight: '700' },
@@ -983,7 +988,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
     alignItems: 'center',
     justifyContent: 'center',
   },

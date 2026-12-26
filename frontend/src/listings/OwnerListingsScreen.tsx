@@ -1,3 +1,4 @@
+import { EmptyPanel } from '../ui/Controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -26,6 +27,7 @@ import ReceivedViewingRequestsScreen from './ReceivedViewingRequestsScreen';
 import { RentalContractsScreen } from './RentalContractsScreen';
 
 type Props = {
+  header?: React.ReactNode;
   token: string;
   onBack: () => void;
   onExpired: () => void;
@@ -165,6 +167,7 @@ function ListingImage({ url, label }: { url: string; label: string }) {
 }
 
 export default function OwnerListingsScreen({
+  header,
   token,
   onBack,
   onExpired,
@@ -444,6 +447,7 @@ export default function OwnerListingsScreen({
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
+        {header && !editor ? header : <>
         <Pressable
           accessibilityRole="button"
           onPress={back}
@@ -459,15 +463,52 @@ export default function OwnerListingsScreen({
               ? 'Sao chép tin'
               : 'Đăng tin mới'
             : 'Tin của tôi'}
-        </Text>
+        </Text></>}
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         ) : null}
-        {busy ? <ActivityIndicator color="#146B52" /> : null}
+        {busy ? <ActivityIndicator color="#106C54" /> : null}
         {editor ? (
           <>
+            <View style={styles.field}>
+              <Text style={styles.label}>Ảnh phòng</Text>
+              <Action
+                label={
+                  uploading ? 'Đang tải ảnh lên…' : 'Chọn ảnh từ bộ sưu tập'
+                }
+                plain
+                disabled={busy}
+                onPress={chooseImages}
+              />
+              {uploadError ? (
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {uploadError}
+                </Text>
+              ) : null}
+              <Text style={styles.muted}>Ảnh đầu tiên là ảnh đại diện.</Text>
+              <ScrollView horizontal contentContainerStyle={styles.photos}>
+              {editor.form.photos.map((url, index) => (
+                <View key={url + ':' + index} style={styles.photoCard}>
+                  <ListingImage url={url} label={'Ảnh phòng ' + (index + 1)} />
+                  <Action
+                    label={'Bỏ ảnh ' + (index + 1)}
+                    plain
+                    disabled={busy}
+                    onPress={() =>
+                      updateField(
+                        'photos',
+                        editor.form.photos.filter(
+                          (_, position) => position !== index,
+                        ),
+                      )
+                    }
+                  />
+                </View>
+              ))}
+              </ScrollView>
+            </View>
             {fields.map(field => (
               <View key={field.key} style={styles.field}>
                 <Text style={styles.label}>{field.label}</Text>
@@ -504,40 +545,6 @@ export default function OwnerListingsScreen({
                   }} />}
               </View>
             )}
-            <View style={styles.field}>
-              <Text style={styles.label}>Ảnh phòng</Text>
-              <Action
-                label={
-                  uploading ? 'Đang tải ảnh lên…' : 'Chọn ảnh từ bộ sưu tập'
-                }
-                plain
-                disabled={busy}
-                onPress={chooseImages}
-              />
-              {uploadError ? (
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {uploadError}
-                </Text>
-              ) : null}
-              {editor.form.photos.map((url, index) => (
-                <View key={url + ':' + index} style={styles.field}>
-                  <ListingImage url={url} label={'Ảnh phòng ' + (index + 1)} />
-                  <Action
-                    label={'Bỏ ảnh ' + (index + 1)}
-                    plain
-                    disabled={busy}
-                    onPress={() =>
-                      updateField(
-                        'photos',
-                        editor.form.photos.filter(
-                          (_, position) => position !== index,
-                        ),
-                      )
-                    }
-                  />
-                </View>
-              ))}
-            </View>
             <View style={styles.toggle}>
               <Text style={styles.label}>Tìm người ở ghép</Text>
               <Switch
@@ -592,7 +599,7 @@ export default function OwnerListingsScreen({
               disabled={busy}
             />
             {!busy && !error && items.length === 0 ? (
-              <Text style={styles.muted}>Bạn chưa có tin phòng nào.</Text>
+              <EmptyPanel icon="house" message="Bạn chưa có tin phòng nào." hint="Tạo bản nháp, thêm ảnh và kiểm tra thông tin trước khi đăng công khai." />
             ) : null}
             <Action label="Tổng quan cho thuê" plain disabled={busy} onPress={() => setShowDashboard(true)} />
             {items.map(listing => (
@@ -677,25 +684,27 @@ export default function OwnerListingsScreen({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F7F9F6' },
-  content: { padding: 22, gap: 16 },
+  screen: { flex: 1, backgroundColor: '#F6F8F5' },
+  content: { padding: 18, gap: 14 },
+  photos:{gap:10},
+  photoCard:{width:146,gap:5},
   back: { alignSelf: 'flex-start', paddingVertical: 8 },
-  title: { fontSize: 30, fontWeight: '800', color: '#17352D' },
+  title: { fontSize: 30, fontWeight: '800', color: '#15372F' },
   button: {
     paddingVertical: 13,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: '#146B52',
+    backgroundColor: '#106C54',
     alignItems: 'center',
   },
   outline: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#DFE7E1',
+    borderColor: '#DFE8E1',
   },
   buttonText: { color: '#FFFFFF', fontWeight: '700' },
-  link: { color: '#146B52', fontWeight: '700' },
-  muted: { color: '#546961' },
+  link: { color: '#106C54', fontWeight: '700' },
+  muted: { color: '#536D63' },
   disabled: { opacity: 0.6 },
   card: {
     padding: 16,
@@ -703,12 +712,12 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#DFE7E1',
+    borderColor: '#DFE8E1',
   },
   badge: {
     alignSelf: 'flex-start',
-    backgroundColor: '#EAF4ED',
-    color: '#17352D',
+    backgroundColor: '#E2F3E9',
+    color: '#15372F',
     padding: 6,
     borderRadius: 6,
   },
@@ -716,19 +725,19 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 132,
     borderRadius: 10,
-    backgroundColor: '#EAF4ED',
+    backgroundColor: '#E2F3E9',
   },
-  name: { fontSize: 18, fontWeight: '700', color: '#17352D' },
+  name: { fontSize: 18, fontWeight: '700', color: '#15372F' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 6 },
   field: { gap: 7 },
-  label: { color: '#17352D', fontWeight: '700' },
+  label: { color: '#15372F', fontWeight: '700' },
   input: {
     minHeight: 50,
     borderWidth: 1,
-    borderColor: '#DFE7E1',
+    borderColor: '#DFE8E1',
     borderRadius: 12,
     backgroundColor: '#FFFFFF',
-    color: '#17352D',
+    color: '#15372F',
     paddingHorizontal: 14,
     fontSize: 16,
   },

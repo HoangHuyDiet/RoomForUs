@@ -145,7 +145,7 @@ test('keeps the new account when the previous profile responds after a switch', 
 
 test('registers and returns to sign-in without resending the password', async () => {
   fetchMock.mockResolvedValueOnce(response(user, '', 201));
-  await ReactTestRenderer.act(() => button('Đăng ký ngay').props.onPress());
+  await ReactTestRenderer.act(() => button('Chuyển sang Đăng ký').props.onPress());
   await ReactTestRenderer.act(() => {
     field('Họ và tên').props.onChangeText(' Anna ');
     field('Email').props.onChangeText(' anna@example.test ');

@@ -1,4 +1,5 @@
 import React from 'react';
+import { TenantRentals } from '../src/feedback/TenantRentals';
 import { Text, TextInput } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import ContractInvoicesScreen from '../src/listings/ContractInvoicesScreen';
@@ -40,6 +41,29 @@ describe('Card 29 & 32: ContractInvoicesScreen', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+  });
+
+  it('shows the latest invoice for each rental without mixing contracts or fetching per card', async () => {
+    const invoice = {
+      contractId: 'a', roomRent: 3600000, electricUsage: 80, waterUsage: 6, electricAmount: 280000,
+      waterAmount: 90000, totalAmount: 3970000, status: 'UNPAID', billingMonth: '2026-12',
+    };
+    fetchMock.mockImplementation(async (url: string) => response(
+      url.endsWith('/me/invoices') ? [
+        invoice, { ...invoice, billingMonth:'2026-11', totalAmount: 3200000 },
+        { ...invoice, contractId:'b', totalAmount: 2000000 },
+      ] : [{ id:'a', title:'Studio', active:true, reviewed:false, startsOn:'2026-12-01' }],
+    ));
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = ReactTestRenderer.create(<TenantRentals token="test" onBack={jest.fn()} onExpired={jest.fn()} header={<Text>Quản lý</Text>} />);
+    });
+    const text = visibleText(tree);
+    expect(text).toContain('3.970.000 đ');
+    expect(text).toContain('Chưa thanh toán');
+    expect(text).not.toMatch(/3\.200\.000 đ|2\.000\.000 đ/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    act(() => tree.unmount());
   });
 
   it('allows owner to enter utility readings, validates closing >= opening, and creates an invoice', async () => {
