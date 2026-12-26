@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -14,6 +14,8 @@ import {
 } from 'react-native';
 import { ApiError } from '../api/client';
 import { ActionButton, colors } from '../listings/ListingControls';
+import { invoiceApi } from '../listings/invoiceApi';
+import type { Invoice } from '../listings/invoiceApi';
 import { paymentApi } from './paymentApi';
 import type {
   PaymentStatus,
@@ -26,6 +28,7 @@ type Props = {
   contractId: string;
   title: string;
   defaultAmount?: number;
+  initialInvoiceId?: string | null;
   initialTransaction?: PaymentTransaction | null;
   onBack: () => void;
   onExpired: () => void;
@@ -55,12 +58,16 @@ export default function PaymentSandboxScreen({
   contractId,
   title,
   defaultAmount,
+  initialInvoiceId = null,
   initialTransaction = null,
   onBack,
   onExpired,
 }: Props) {
   const [type, setType] = useState<PaymentType>(
-    initialTransaction?.type ?? 'DEPOSIT',
+    initialTransaction?.type ?? (initialInvoiceId ? 'INVOICE' : 'DEPOSIT'),
+  );
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>(
+    initialInvoiceId ?? initialTransaction?.invoiceId ?? '',
   );
   const [amount, setAmount] = useState(
     initialTransaction
@@ -79,12 +86,23 @@ export default function PaymentSandboxScreen({
     initialTransaction,
   );
   const [history, setHistory] = useState<PaymentTransaction[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   const mounted = useRef(false);
   const pending = useRef(false);
+
+  const unpaidInvoices = useMemo(
+    () => invoices.filter(item => item.status === 'UNPAID'),
+    [invoices],
+  );
+
+  const selectedInvoice = useMemo(
+    () => unpaidInvoices.find(item => item.id === selectedInvoiceId) ?? null,
+    [selectedInvoiceId, unpaidInvoices],
+  );
 
   const run = useCallback(
     async (action: () => Promise<void>) => {
@@ -112,30 +130,37 @@ export default function PaymentSandboxScreen({
     [onExpired],
   );
 
+  const fetchContractState = useCallback(async () => {
+    const [rows, contractInvoices] = await Promise.all([
+      paymentApi.forContract(token, contractId),
+      invoiceApi.forContract(token, contractId),
+    ]);
+    if (!mounted.current) return;
+    setHistory(rows);
+    setInvoices(contractInvoices);
+    const unpaid = contractInvoices.filter(item => item.status === 'UNPAID');
+    setSelectedInvoiceId(current => {
+      if (current && unpaid.some(item => item.id === current)) return current;
+      return unpaid[0]?.id ?? '';
+    });
+    setCurrentTx(previous => {
+      if (!previous) return null;
+      return rows.find(item => item.id === previous.id) ?? previous;
+    });
+  }, [contractId, token]);
+
   const loadHistory = useCallback(
-    () =>
-      run(async () => {
-        const rows = await paymentApi.forContract(token, contractId);
-        if (!mounted.current) return;
-        setHistory(rows);
-        if (currentTx) {
-          const fresh = rows.find(item => item.id === currentTx.id);
-          if (fresh) setCurrentTx(fresh);
-        }
-      }),
-    [contractId, currentTx, run, token],
+    () => run(fetchContractState),
+    [fetchContractState, run],
   );
 
   useEffect(() => {
     mounted.current = true;
-    run(async () => {
-      const rows = await paymentApi.forContract(token, contractId);
-      if (mounted.current) setHistory(rows);
-    });
+    run(fetchContractState);
     return () => {
       mounted.current = false;
     };
-  }, [contractId, run, token]);
+  }, [fetchContractState, run]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
@@ -148,7 +173,31 @@ export default function PaymentSandboxScreen({
     return () => subscription.remove();
   }, [onBack]);
 
-  function initiatePayment(reuseKey: string) {
+  function createPayment() {
+    if (type === 'INVOICE') {
+      if (!selectedInvoice) {
+        setError('Vui lòng chọn một hóa đơn chưa thanh toán.');
+        return;
+      }
+      run(async () => {
+        const tx = await paymentApi.create(token, {
+          contractId,
+          type: 'INVOICE',
+          invoiceId: selectedInvoice.id,
+          amount: selectedInvoice.totalAmount,
+          description: description.trim() || undefined,
+          idempotencyKey,
+        });
+        if (!mounted.current) return;
+        setCurrentTx(tx);
+        setHistory(previous => [tx, ...previous.filter(item => item.id !== tx.id)]);
+        setNotice(
+          `Giao dịch ${tx.providerRef} đang ở trạng thái ${statusLabels[tx.status]}.`,
+        );
+      });
+      return;
+    }
+
     const trimmed = amount.trim();
     if (!/^[1-9]\d{3,13}$/.test(trimmed)) {
       setError('Số tiền thanh toán phải là số nguyên từ 1.000 đ trở lên.');
@@ -157,16 +206,38 @@ export default function PaymentSandboxScreen({
     run(async () => {
       const tx = await paymentApi.create(token, {
         contractId,
-        type,
+        type: 'DEPOSIT',
         amount: Number(trimmed),
         description: description.trim() || undefined,
-        idempotencyKey: reuseKey,
+        idempotencyKey,
       });
       if (!mounted.current) return;
       setCurrentTx(tx);
       setHistory(previous => [tx, ...previous.filter(item => item.id !== tx.id)]);
       setNotice(
         `Giao dịch ${tx.providerRef} đang ở trạng thái ${statusLabels[tx.status]}.`,
+      );
+    });
+  }
+
+  function retrySelectedTransaction(tx: PaymentTransaction) {
+    run(async () => {
+      const result = await paymentApi.create(token, {
+        contractId: tx.contractId,
+        type: tx.type,
+        invoiceId: tx.invoiceId ?? undefined,
+        amount: tx.amount,
+        description: tx.description || undefined,
+        idempotencyKey: tx.idempotencyKey,
+      });
+      if (!mounted.current) return;
+      setCurrentTx(result);
+      setHistory(previous => [
+        result,
+        ...previous.filter(item => item.id !== result.id),
+      ]);
+      setNotice(
+        `Giao dịch ${result.providerRef} đang ở trạng thái ${statusLabels[result.status]}.`,
       );
     });
   }
@@ -191,6 +262,18 @@ export default function PaymentSandboxScreen({
       setHistory(previous =>
         previous.map(item => (item.id === updated.id ? updated : item)),
       );
+      if (updated.status === 'SUCCEEDED' && updated.type === 'INVOICE') {
+        const refreshedInvoices = await invoiceApi.forContract(token, contractId);
+        if (mounted.current) {
+          setInvoices(refreshedInvoices);
+          const unpaid = refreshedInvoices.filter(item => item.status === 'UNPAID');
+          setSelectedInvoiceId(current => {
+            if (current && unpaid.some(item => item.id === current)) return current;
+            return unpaid[0]?.id ?? '';
+          });
+        }
+      }
+      if (!mounted.current) return;
       setNotice(
         `Trạng thái giao dịch ${updated.providerRef}: ${statusLabels[updated.status]}.`,
       );
@@ -253,6 +336,9 @@ export default function PaymentSandboxScreen({
             <Text style={styles.amount}>{vnd(currentTx.amount)}</Text>
             <Text style={styles.muted}>{`Mã giao dịch: ${currentTx.providerRef}`}</Text>
             <Text style={styles.muted}>{`Cổng: ${currentTx.provider}`}</Text>
+            {currentTx.description ? (
+              <Text style={styles.muted}>{`Nội dung: ${currentTx.description}`}</Text>
+            ) : null}
             {currentTx.vnpTransactionNo ? (
               <Text style={styles.muted}>{`Mã VNPay: ${currentTx.vnpTransactionNo}`}</Text>
             ) : null}
@@ -269,7 +355,7 @@ export default function PaymentSandboxScreen({
                 />
                 <ActionButton
                   label="Gửi lại yêu cầu (kiểm tra chống trùng)"
-                  onPress={() => initiatePayment(idempotencyKey)}
+                  onPress={() => retrySelectedTransaction(currentTx)}
                   disabled={busy}
                   secondary
                 />
@@ -331,6 +417,7 @@ export default function PaymentSandboxScreen({
                     onPress={() => {
                       setType(item);
                       setIdempotencyKey(createKey('pay'));
+                      setError('');
                     }}
                     style={[styles.choice, selected && styles.choiceSelected]}
                   >
@@ -346,22 +433,78 @@ export default function PaymentSandboxScreen({
                 );
               })}
             </View>
-            <View style={styles.field}>
-              <Text style={styles.label}>Số tiền (VND)</Text>
-              <TextInput
-                accessibilityLabel="Số tiền thanh toán"
-                placeholder="3000000"
-                placeholderTextColor={colors.muted}
-                keyboardType="number-pad"
-                style={styles.input}
-                value={amount}
-                onChangeText={value => {
-                  setAmount(value);
-                  setIdempotencyKey(createKey('pay'));
-                }}
-                editable={!busy}
-              />
-            </View>
+
+            {type === 'INVOICE' ? (
+              <View style={styles.field}>
+                <Text style={styles.label}>Chọn hóa đơn chưa thanh toán</Text>
+                {unpaidInvoices.length === 0 ? (
+                  <Text style={styles.muted}>
+                    Chưa có hóa đơn chưa thanh toán cho hợp đồng này.
+                  </Text>
+                ) : (
+                  unpaidInvoices.map(inv => {
+                    const isSelected = selectedInvoice?.id === inv.id;
+                    return (
+                      <Pressable
+                        key={inv.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Chọn hóa đơn kỳ ${inv.billingMonth}`}
+                        accessibilityState={{ selected: isSelected }}
+                        onPress={() => {
+                          setSelectedInvoiceId(inv.id);
+                          setIdempotencyKey(createKey('pay'));
+                          setError('');
+                        }}
+                        style={[
+                          styles.invoiceOption,
+                          isSelected && styles.invoiceOptionSelected,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.invoiceOptionTitle,
+                            isSelected && styles.choiceTextSelected,
+                          ]}
+                        >
+                          {`Kỳ ${inv.billingMonth} · ${vnd(inv.totalAmount)}`}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.invoiceOptionMeta,
+                            isSelected && styles.choiceTextSelected,
+                          ]}
+                        >
+                          {`Phòng ${vnd(inv.roomRent)} · Điện ${vnd(inv.electricAmount)} · Nước ${vnd(inv.waterAmount)}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })
+                )}
+                {selectedInvoice ? (
+                  <Text style={styles.amountSmall}>
+                    {`Tổng thanh toán: ${vnd(selectedInvoice.totalAmount)}`}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <View style={styles.field}>
+                <Text style={styles.label}>Số tiền đặt cọc (VND)</Text>
+                <TextInput
+                  accessibilityLabel="Số tiền thanh toán"
+                  placeholder="3000000"
+                  placeholderTextColor={colors.muted}
+                  keyboardType="number-pad"
+                  style={styles.input}
+                  value={amount}
+                  onChangeText={value => {
+                    setAmount(value);
+                    setIdempotencyKey(createKey('pay'));
+                  }}
+                  editable={!busy}
+                />
+              </View>
+            )}
+
             <View style={styles.field}>
               <Text style={styles.label}>Nội dung (tùy chọn)</Text>
               <TextInput
@@ -376,8 +519,8 @@ export default function PaymentSandboxScreen({
             </View>
             <ActionButton
               label="Tạo giao dịch VNPay Sandbox"
-              onPress={() => initiatePayment(idempotencyKey)}
-              disabled={busy}
+              onPress={createPayment}
+              disabled={busy || (type === 'INVOICE' && !selectedInvoice)}
             />
           </View>
         )}
@@ -395,7 +538,8 @@ export default function PaymentSandboxScreen({
               accessibilityLabel={`Mở giao dịch ${item.providerRef}`}
               onPress={() => {
                 setCurrentTx(item);
-                setIdempotencyKey(item.idempotencyKey);
+                setError('');
+                setNotice('');
               }}
               style={styles.card}
             >
@@ -459,6 +603,20 @@ const styles = StyleSheet.create({
   choiceSelected: { backgroundColor: colors.green, borderColor: colors.green },
   choiceText: { color: colors.ink, fontWeight: '700', fontSize: 13 },
   choiceTextSelected: { color: colors.white },
+  invoiceOption: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.paper,
+    gap: 4,
+  },
+  invoiceOptionSelected: {
+    backgroundColor: colors.green,
+    borderColor: colors.green,
+  },
+  invoiceOptionTitle: { color: colors.ink, fontSize: 14, fontWeight: '700' },
+  invoiceOptionMeta: { color: colors.muted, fontSize: 12 },
   badge: {
     backgroundColor: '#FFF4E5',
     color: '#9A5B13',

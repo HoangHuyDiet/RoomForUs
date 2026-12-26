@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface RentalContractRepository extends JpaRepository<RentalContract, UUID> {
     List<RentalContract> findByListingIdOrderByCreatedAtDescIdDesc(UUID listingId);
+    List<RentalContract> findByTenantIdOrderByCreatedAtDescIdDesc(UUID tenantId);
     Optional<RentalContract> findByIdAndListingId(UUID id, UUID listingId);
     boolean existsByListingIdAndEndedAtIsNull(UUID listingId);
 
