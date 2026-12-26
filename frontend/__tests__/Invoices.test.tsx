@@ -84,6 +84,7 @@ describe('Card 29 & 32: ContractInvoicesScreen', () => {
           contractId="contract-1"
           title="Studio ban công · Minh Anh"
           defaultRoomRent={3000000}
+          contractStartsOn="2026-12-15"
           owner
           active
           onBack={jest.fn()}
@@ -94,6 +95,20 @@ describe('Card 29 & 32: ContractInvoicesScreen', () => {
 
     try {
       expect(visibleText(tree)).toContain('Chưa có hóa đơn nào cho hợp đồng này.');
+
+      // Rejects billingMonth before contract start month client-side without calling backend
+      await act(() => {
+        input(tree, 'Kỳ hóa đơn')!.props.onChangeText('2026-11');
+        input(tree, 'Chỉ số điện đầu kỳ')!.props.onChangeText('100');
+        input(tree, 'Chỉ số điện cuối kỳ')!.props.onChangeText('150');
+        input(tree, 'Chỉ số nước đầu kỳ')!.props.onChangeText('10');
+        input(tree, 'Chỉ số nước cuối kỳ')!.props.onChangeText('15');
+      });
+      await act(async () => button(tree, 'Tạo hóa đơn')!.props.onPress());
+      expect(visibleText(tree)).toContain(
+        'Kỳ hóa đơn không được trước tháng bắt đầu của hợp đồng.',
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
 
       // Rejects closing < opening client-side without calling backend
       await act(() => {

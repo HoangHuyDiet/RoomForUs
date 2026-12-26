@@ -15,6 +15,7 @@ import com.olhub.roomforus.repository.RentalContractRepository;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.service.invoice.InvoiceService;
 import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -52,6 +53,10 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
         if (contract.getEndedAt() != null) {
             throw new BusinessException(ErrorCode.INVALID_STATUS_TRANSITION, MessageKeyConstant.INVOICE_CONTRACT_ENDED);
+        }
+        if (contract.getStartsOn() != null
+                && YearMonth.parse(input.billingMonth()).isBefore(YearMonth.from(contract.getStartsOn()))) {
+            throw new BusinessException(ErrorCode.INVOICE_BILLING_MONTH_BEFORE_START);
         }
         if (input.electricEnd() < input.electricStart() || input.waterEnd() < input.waterStart()) {
             throw new BusinessException(ErrorCode.INVOICE_INVALID_METER);

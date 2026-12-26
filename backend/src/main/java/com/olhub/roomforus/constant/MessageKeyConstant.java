@@ -38,6 +38,7 @@ public final class MessageKeyConstant {
     public static final String INVOICE_NOT_FOUND = "invoice.not-found";
     public static final String INVOICE_ALREADY_EXISTS = "invoice.already-exists";
     public static final String INVOICE_INVALID_METER = "invoice.invalid-meter";
+    public static final String INVOICE_BILLING_MONTH_BEFORE_START = "invoice.billing-month-before-start";
     public static final String INVOICE_CONTRACT_ENDED = "invoice.contract-ended";
     public static final String INVOICE_FORBIDDEN = "invoice.forbidden";
     public static final String PAYMENT_CREATED = "payment.created";
