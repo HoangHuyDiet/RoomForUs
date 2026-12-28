@@ -84,3 +84,19 @@ Liquibase tạo bảng khi khởi động. Các đường dẫn sau dùng tiền
 Hai API duyệt báo cáo dùng cùng tài khoản với duyệt xác minh chủ nhà. Đặt `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của tài khoản được nhóm giao quyền trước khi khởi động backend. Nếu để trống, không tài khoản nào được xem hoặc cập nhật hàng chờ. Chủ nhà đã xác minh không tự có quyền duyệt.
 
 Chạy `mvn -Dtest=FeedbackFlowTest test` với PostgreSQL kiểm thử riêng. Test có ghi dữ liệu để kiểm tra hai yêu cầu đồng thời và dọn các bản ghi sau từng ca.
+
+## Thanh toán VNPay và mô phỏng cục bộ
+
+Mặc định `VNPAY_SIMULATION_ENABLED=false`. Backend không đăng ký `POST /api/v1/payments/{id}/vnpay/callback` và ứng dụng ẩn các nút mô phỏng. IPN và đường dẫn trả về của VNPay vẫn kiểm tra chữ ký trước khi xử lý giao dịch.
+
+Khi kết nối VNPay, cấu hình `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_PAY_URL` và `VNPAY_RETURN_URL` đúng môi trường. Không lưu khóa trong Git. Nếu thiếu khóa, backend vẫn khởi động nhưng từ chối callback và trả HTTP 503 khi cần ký URL thanh toán mới.
+
+Chỉ dùng mô phỏng trên máy cá nhân với dữ liệu thử. Trong một cửa sổ PowerShell riêng, sau khi cấu hình database và JWT, chạy từ thư mục `backend`:
+
+```powershell
+$env:VNPAY_HASH_SECRET = [guid]::NewGuid().ToString('N')
+$env:VNPAY_SIMULATION_ENABLED = 'true'
+mvn.cmd spring-boot:run
+```
+
+Khi bật cờ, người trả tiền có thể tự mô phỏng kết quả giao dịch của mình. Không bật trên máy chủ dùng chung hoặc dùng cùng khóa của cổng thanh toán thật. Sau khi thử, dừng backend và đóng cửa sổ PowerShell này.

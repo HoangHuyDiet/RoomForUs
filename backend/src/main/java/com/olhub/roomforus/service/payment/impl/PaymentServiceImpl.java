@@ -26,6 +26,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +43,9 @@ public class PaymentServiceImpl implements PaymentService {
     private final InvoiceRepository invoices;
     private final ListingRepository listings;
     private final VnpaySigner vnpay;
+
+    @Value("${app.vnpay.simulation-enabled:false}")
+    private boolean simulationEnabled;
 
     @Override
     @Transactional
@@ -264,6 +268,9 @@ public class PaymentServiceImpl implements PaymentService {
     @Transactional
     public PaymentTransactionResponse simulateSandboxCallback(
             UUID payerId, UUID transactionId, String responseCode, String transactionNo) {
+        if (!simulationEnabled) {
+            throw new BusinessException(ErrorCode.PAYMENT_NOT_FOUND);
+        }
         var target = payments.findSimulationTargetById(transactionId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_NOT_FOUND));
         if (!target.getPayerId().equals(payerId)) {
@@ -373,7 +380,8 @@ public class PaymentServiceImpl implements PaymentService {
                 tx.getVnpResponseCode(),
                 tx.getFailureReason(),
                 tx.getCompletedAt(),
-                tx.getCreatedAt()
+                tx.getCreatedAt(),
+                simulationEnabled && vnpay.isConfigured()
         );
     }
 }

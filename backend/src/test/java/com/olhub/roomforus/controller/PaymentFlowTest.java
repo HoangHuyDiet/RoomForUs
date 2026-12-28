@@ -30,7 +30,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest(properties = "app.storage.enabled=false")
+@SpringBootTest(properties = {
+        "app.storage.enabled=false",
+        "app.vnpay.hash-secret=test-only-payment-secret",
+        "app.vnpay.simulation-enabled=true"
+})
 @AutoConfigureMockMvc
 @Transactional
 class PaymentFlowTest {
@@ -70,6 +74,7 @@ class PaymentFlowTest {
                         .content(depositBody1))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.simulationEnabled").value(true))
                 .andExpect(jsonPath("$.data.provider").value("VNPAY_SANDBOX"))
                 .andReturn().getResponse().getContentAsString();
         String tx1Id = json.readTree(firstResponse).path("data").path("id").asText();

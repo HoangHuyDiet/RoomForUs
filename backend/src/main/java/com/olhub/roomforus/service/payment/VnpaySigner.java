@@ -1,5 +1,7 @@
 package com.olhub.roomforus.service.payment;
 
+import com.olhub.roomforus.dto.enums.ErrorCode;
+import com.olhub.roomforus.exception.business.BusinessException;
 import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -31,7 +33,7 @@ public class VnpaySigner {
     public VnpaySigner(
             @Value("${app.vnpay.pay-url:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}") String payUrl,
             @Value("${app.vnpay.tmn-code:ROOMFORUS}") String tmnCode,
-            @Value("${app.vnpay.hash-secret:roomforus-vnpay-sandbox-demo-secret-key}") String hashSecret,
+            @Value("${app.vnpay.hash-secret:}") String hashSecret,
             @Value("${app.vnpay.return-url:http://127.0.0.1:8080/api/v1/payments/vnpay/return}") String returnUrl) {
         this.payUrl = payUrl;
         this.tmnCode = tmnCode;
@@ -86,9 +88,13 @@ public class VnpaySigner {
         return hmacSha512(buildCanonicalQuery(sorted));
     }
 
+    public boolean isConfigured() {
+        return hashSecret != null && !hashSecret.isBlank();
+    }
+
     public boolean verifySignature(Map<String, String> params) {
         String providedHash = params.get("vnp_SecureHash");
-        if (providedHash == null || providedHash.isBlank()) {
+        if (!isConfigured() || providedHash == null || providedHash.isBlank()) {
             return false;
         }
         String expected = signParams(params);
@@ -111,6 +117,9 @@ public class VnpaySigner {
     }
 
     private String hmacSha512(String data) {
+        if (!isConfigured()) {
+            throw new BusinessException(ErrorCode.PAYMENT_UNAVAILABLE);
+        }
         try {
             Mac hmac = Mac.getInstance("HmacSHA512");
             SecretKeySpec secretKey = new SecretKeySpec(hashSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA512");

@@ -3,7 +3,6 @@ package com.olhub.roomforus.controller;
 import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.request.CreatePaymentRequest;
-import com.olhub.roomforus.dto.request.SimulateVnpayCallbackRequest;
 import com.olhub.roomforus.dto.response.PaymentTransactionResponse;
 import com.olhub.roomforus.dto.response.ResponseGeneral;
 import com.olhub.roomforus.exception.auth.AuthException;
@@ -49,16 +48,6 @@ public class PaymentController {
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(new ResponseGeneral<>(
                 "OK", messages.getMessage(MessageKeyConstant.PAYMENT_CREATED, locale), result.transaction()));
-    }
-
-    @PostMapping("/payments/{id}/vnpay/callback")
-    public ResponseGeneral<PaymentTransactionResponse> simulateCallback(
-            @PathVariable UUID id,
-            @Valid @RequestBody SimulateVnpayCallbackRequest input,
-            Locale locale) {
-        var data = payments.simulateSandboxCallback(
-                currentUser(), id, input.responseCode(), input.transactionNo());
-        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.PAYMENT_UPDATED, locale), data);
     }
 
     @GetMapping("/payments/vnpay/ipn")
