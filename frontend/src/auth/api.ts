@@ -37,6 +37,18 @@ export const authApi = {
   register: (input: Credentials & { fullName: string }) =>
     post<User>('/register', input),
   login: (input: Credentials) => post<LoginResult>('/login', input),
+  forgotPassword: (email: string) =>
+    request<null>('/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (input: { email: string; code: string; newPassword: string }) =>
+    request<null>('/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    }),
   me: (token: string) =>
     request<User>('/auth/me', {
       headers: { Authorization: 'Bearer ' + token },

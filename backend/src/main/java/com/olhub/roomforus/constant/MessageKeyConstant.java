@@ -11,6 +11,11 @@ public final class MessageKeyConstant {
     public static final String SIGNED_IN = "auth.signed-in";
     public static final String PROFILE_LOADED = "auth.profile-loaded";
     public static final String PHONE_UPDATED = "auth.phone-updated";
+    public static final String RESET_CODE_SENT = "auth.reset-code-sent";
+    public static final String PASSWORD_RESET = "auth.password-reset";
+    public static final String RESET_CODE_INVALID = "auth.reset-code-invalid";
+    public static final String RESET_CODE_EXPIRED = "auth.reset-code-expired";
+    public static final String MAIL_DELIVERY_FAILED = "auth.mail-delivery-failed";
     public static final String LISTING_SUCCESS = "listing.success";
     public static final String LISTING_FORBIDDEN = "listing.forbidden";
     public static final String LISTING_NOT_FOUND = "listing.not-found";
@@ -33,6 +38,12 @@ public final class MessageKeyConstant {
     public static final String VIEWING_FORBIDDEN_OWNER_ACTION = "viewing.forbidden-owner-action";
     public static final String VIEWING_INVALID_STATUS = "viewing.invalid-status";
     public static final String LISTING_NOT_OPEN = "viewing.listing-not-open";
+    public static final String CHAT_LOADED = "chat.loaded";
+    public static final String CHAT_MESSAGE_SENT = "chat.message-sent";
+    public static final String CHAT_CONTACT_UPDATED = "chat.contact-updated";
+    public static final String CHAT_NOT_ACCEPTED = "chat.not-accepted";
+    public static final String CHAT_FORBIDDEN = "chat.forbidden";
+    public static final String CHAT_OWNER_PHONE_MISSING = "chat.owner-phone-missing";
     public static final String INVOICE_CREATED = "invoice.created";
     public static final String INVOICE_LOADED = "invoice.loaded";
     public static final String INVOICE_NOT_FOUND = "invoice.not-found";

@@ -19,6 +19,7 @@ import {
   viewingStatusBadgeColors,
   viewingStatusLabels,
 } from './viewingFormat';
+import ViewingChatScreen from './ViewingChatScreen';
 
 type Props = {
   token: string;
@@ -93,6 +94,7 @@ export default function SentViewingRequestsScreen({
 }: Props) {
   const [items, setItems] = useState<ViewingRequest[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [chatRequestId, setChatRequestId] = useState<string | null>(null);
   const [nextPage, setNextPage] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -275,6 +277,7 @@ export default function SentViewingRequestsScreen({
   }, [onBack, selectedId]);
 
   useEffect(() => {
+    if (chatRequestId) return;
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
@@ -283,7 +286,7 @@ export default function SentViewingRequestsScreen({
       },
     );
     return () => subscription.remove();
-  }, [handleBack]);
+  }, [chatRequestId, handleBack]);
 
   function cancelRequest(item: ViewingRequest) {
     const perform = () =>
@@ -328,6 +331,18 @@ export default function SentViewingRequestsScreen({
         { text: 'Quay lại', style: 'cancel' },
         { text: 'Hủy yêu cầu', style: 'destructive', onPress: perform },
       ],
+    );
+  }
+
+  if (chatRequestId) {
+    return (
+      <ViewingChatScreen
+        key={chatRequestId}
+        token={token}
+        viewingRequestId={chatRequestId}
+        onBack={() => setChatRequestId(null)}
+        onExpired={onExpired}
+      />
     );
   }
 
@@ -415,6 +430,15 @@ export default function SentViewingRequestsScreen({
                   disabled={busy}
                   loading={cancelling}
                   onPress={() => cancelRequest(selected)}
+                />
+              </View>
+            ) : null}
+            {selected.status === 'ACCEPTED' ? (
+              <View style={styles.actions}>
+                <Action
+                  label="Nhắn tin & Liên hệ"
+                  disabled={busy}
+                  onPress={() => setChatRequestId(selected.id)}
                 />
               </View>
             ) : null}
