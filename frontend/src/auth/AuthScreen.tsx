@@ -89,6 +89,10 @@ export default function AuthScreen({
   onConsumedSentRequests?: () => void;
 }) {
   const [registering, setRegistering] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'request' | 'confirm' | null>(
+    null,
+  );
+  const [resetCode, setResetCode] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -189,11 +193,103 @@ export default function AuthScreen({
 
   function changeMode(next: boolean) {
     setRegistering(next);
+    setForgotStep(null);
+    setResetCode('');
     setPassword('');
     setConfirmation('');
     setShowPassword(false);
     setError('');
     setNotice('');
+  }
+
+  function openForgotPassword() {
+    setRegistering(false);
+    setForgotStep('request');
+    setResetCode('');
+    setPassword('');
+    setConfirmation('');
+    setShowPassword(false);
+    setError('');
+    setNotice('');
+  }
+
+  async function requestResetCode() {
+    if (inFlight.current) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Vui lòng nhập email hợp lệ để nhận mã khôi phục.');
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await authApi.forgotPassword(trimmedEmail);
+      if (!mounted.current) return;
+      setForgotStep('confirm');
+      setNotice(
+        'Nếu email đã được đăng ký, mã khôi phục 6 chữ số đã được gửi tới hộp thư của bạn.',
+      );
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(
+        failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
+      );
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function submitResetPassword() {
+    if (inFlight.current) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    const trimmedEmail = email.trim();
+    const trimmedCode = resetCode.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Vui lòng nhập email hợp lệ.');
+      return;
+    }
+    if (!/^\d{6}$/.test(trimmedCode)) {
+      setError('Mã khôi phục phải gồm đúng 6 chữ số.');
+      return;
+    }
+    if (password.length < 8 || password !== confirmation) {
+      setError(
+        password.length < 8
+          ? 'Mật khẩu mới cần ít nhất 8 ký tự.'
+          : 'Hai mật khẩu chưa khớp.',
+      );
+      return;
+    }
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await authApi.resetPassword({
+        email: trimmedEmail,
+        code: trimmedCode,
+        newPassword: password,
+      });
+      if (!mounted.current) return;
+      changeMode(false);
+      setNotice(
+        'Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.',
+      );
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(
+        failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
+      );
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
   }
 
   async function submit() {
@@ -487,6 +583,130 @@ export default function AuthScreen({
               <Text style={styles.link}>Đăng xuất</Text>
             </Pressable>
           </>
+        ) : forgotStep ? (
+          <>
+            <View style={styles.intro}>
+              <Text accessibilityRole="header" style={styles.title}>
+                Quên mật khẩu
+              </Text>
+              <Text style={styles.description}>
+                {forgotStep === 'request'
+                  ? 'Nhập email đã đăng ký để nhận mã khôi phục 6 chữ số.'
+                  : 'Nhập mã 6 chữ số vừa nhận qua email và đặt mật khẩu mới.'}
+              </Text>
+            </View>
+            <Field
+              label="Email"
+              placeholder="Nhập email"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
+              keyboardType="email-address"
+              maxLength={254}
+              editable={!busy}
+            />
+            {forgotStep === 'confirm' ? (
+              <>
+                <Field
+                  label="Mã khôi phục"
+                  placeholder="Nhập 6 chữ số"
+                  value={resetCode}
+                  onChangeText={setResetCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  editable={!busy}
+                />
+                <Field
+                  label="Mật khẩu mới"
+                  placeholder="Ít nhất 8 ký tự"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoComplete="new-password"
+                  editable={!busy}
+                />
+                <Field
+                  label="Xác nhận mật khẩu mới"
+                  placeholder="Nhập lại mật khẩu mới"
+                  value={confirmation}
+                  onChangeText={setConfirmation}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoComplete="new-password"
+                  editable={!busy}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => setShowPassword(!showPassword)}
+                  style={styles.toggle}
+                >
+                  <Text style={styles.link}>
+                    {showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+            {error ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            ) : null}
+            {notice ? (
+              <Text accessibilityRole="alert" style={styles.notice}>
+                {notice}
+              </Text>
+            ) : null}
+            <PrimaryAction
+              label={
+                forgotStep === 'request'
+                  ? 'Gửi mã khôi phục'
+                  : 'Đặt lại mật khẩu'
+              }
+              busy={busy}
+              onPress={
+                forgotStep === 'request'
+                  ? requestResetCode
+                  : submitResetPassword
+              }
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                forgotStep === 'request'
+                  ? 'Đã có mã khôi phục'
+                  : 'Gửi lại mã khôi phục'
+              }
+              disabled={busy}
+              style={styles.secondary}
+              onPress={() => {
+                if (forgotStep === 'request') {
+                  setError('');
+                  setForgotStep('confirm');
+                } else {
+                  requestResetCode();
+                }
+              }}
+            >
+              <Text style={styles.link}>
+                {forgotStep === 'request'
+                  ? 'Đã có mã? Nhập mã ngay'
+                  : 'Gửi lại mã khôi phục'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Quay lại đăng nhập"
+              disabled={busy}
+              style={styles.secondary}
+              onPress={() => changeMode(false)}
+            >
+              <Text style={styles.link}>Quay lại đăng nhập</Text>
+            </Pressable>
+          </>
         ) : (
           <>
             <View style={styles.intro}>
@@ -569,6 +789,17 @@ export default function AuthScreen({
               busy={busy}
               onPress={submit}
             />
+            {!registering ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Quên mật khẩu"
+                disabled={busy}
+                style={styles.secondary}
+                onPress={openForgotPassword}
+              >
+                <Text style={styles.link}>Quên mật khẩu?</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
