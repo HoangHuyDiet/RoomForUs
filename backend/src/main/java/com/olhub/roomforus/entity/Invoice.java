@@ -19,7 +19,7 @@ import lombok.Setter;
 public class Invoice extends AuditEntity {
 
     public enum Status {
-        UNPAID, PAID
+        UNPAID, PENDING_CONFIRMATION, PAID, NOT_RECEIVED
     }
 
     @Column(nullable = false)
@@ -64,8 +64,17 @@ public class Invoice extends AuditEntity {
     private String note;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
+    @Column(nullable = false, length = 32)
     private Status status = Status.UNPAID;
+
+    private UUID paymentQrId;
+
+    private Instant paymentReportedAt;
+
+    private Instant paymentRejectedAt;
+
+    @Column(length = 500)
+    private String paymentFeedback;
 
     private Instant paidAt;
 }

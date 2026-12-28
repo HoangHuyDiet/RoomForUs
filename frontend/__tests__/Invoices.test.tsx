@@ -95,6 +95,16 @@ describe('Card 29 & 32: ContractInvoicesScreen', () => {
 
     fetchMock
       .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(
+        response({
+          contractId: 'contract-1',
+          ownerId: 'owner-1',
+          ownerName: 'Chủ phòng An',
+          ownerPhone: '0901234567',
+          ownerPaymentQrUrl: 'http://127.0.0.1:8080/api/v1/payment-qrs/qr-1',
+          monthlyRent: 3000000,
+        }),
+      )
       .mockResolvedValueOnce(response(created, 'Tạo hóa đơn thành công.', 201))
       .mockResolvedValueOnce(
         response(null, 'Hợp đồng này đã có hóa đơn cho kỳ thanh toán đã chọn.', 409),
@@ -132,7 +142,7 @@ describe('Card 29 & 32: ContractInvoicesScreen', () => {
       expect(visibleText(tree)).toContain(
         'Kỳ hóa đơn không được trước tháng bắt đầu của hợp đồng.',
       );
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
 
       // Rejects closing < opening client-side without calling backend
       await act(() => {
@@ -146,7 +156,7 @@ describe('Card 29 & 32: ContractInvoicesScreen', () => {
       expect(visibleText(tree)).toContain(
         'Chỉ số cuối kỳ phải lớn hơn hoặc bằng chỉ số đầu kỳ.',
       );
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
 
       // Valid readings show live preview and submit POST
       await act(() => {
@@ -245,12 +255,110 @@ describe('Card 29 & 32: ContractInvoicesScreen', () => {
     try {
       expect(input(tree, 'Kỳ hóa đơn')).toBeUndefined();
       expect(visibleText(tree)).toContain('Kỳ 2026-12');
-      expect(visibleText(tree)).toContain('Đã thanh toán');
+      expect(visibleText(tree)).toContain('Đã xác nhận');
       expect(visibleText(tree)).toContain('Tổng cộng: 3.000.000 đ');
 
       fetchMock.mockResolvedValueOnce(response(null, 'Hết phiên', 401));
       await act(async () => button(tree, 'Làm mới')!.props.onPress());
       expect(onExpired).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(() => tree.unmount());
+    }
+  });
+
+  it('blocks invoice creation when owner has not uploaded QR, and supports owner confirm/reject actions', async () => {
+    const pendingInvoice = {
+      id: 'inv-pending',
+      contractId: 'contract-1',
+      billingMonth: '2026-12',
+      roomRent: 3000000,
+      electricStart: 100,
+      electricEnd: 150,
+      electricUsage: 50,
+      electricUnitPrice: 3500,
+      electricAmount: 175000,
+      waterStart: 10,
+      waterEnd: 15,
+      waterUsage: 5,
+      waterUnitPrice: 15000,
+      waterAmount: 75000,
+      totalAmount: 3250000,
+      status: 'PENDING_CONFIRMATION',
+      createdAt: '2026-12-29T10:00:00Z',
+    };
+    const rejectedInvoice = {
+      ...pendingInvoice,
+      status: 'NOT_RECEIVED',
+      paymentFeedback: 'Chưa thấy giao dịch trên sao kê',
+    };
+    const confirmedInvoice = {
+      ...pendingInvoice,
+      status: 'PAID',
+      paymentFeedback: null,
+      paidAt: '2026-12-29T11:00:00Z',
+    };
+
+    fetchMock
+      .mockResolvedValueOnce(response([pendingInvoice]))
+      .mockResolvedValueOnce(
+        response({
+          contractId: 'contract-1',
+          ownerId: 'owner-1',
+          ownerName: 'Chủ phòng An',
+          ownerPhone: '0901234567',
+          ownerPaymentQrUrl: null,
+          monthlyRent: 3000000,
+        }),
+      )
+      .mockResolvedValueOnce(response(rejectedInvoice, 'OK', 200))
+      .mockResolvedValueOnce(response(confirmedInvoice, 'OK', 200));
+
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <ContractInvoicesScreen
+          token="owner-token"
+          contractId="contract-1"
+          title="Studio ban công · Minh Anh"
+          defaultRoomRent={3000000}
+          owner
+          active
+          onBack={jest.fn()}
+          onExpired={jest.fn()}
+        />,
+      );
+    });
+
+    try {
+      expect(visibleText(tree)).toContain('Bạn chưa tải lên mã QR nhận tiền.');
+      await act(async () => button(tree, 'Tạo hóa đơn')!.props.onPress());
+      expect(visibleText(tree)).toContain(
+        'Vui lòng tải lên mã QR nhận tiền trong mục Tài khoản trước khi tạo hóa đơn.',
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Owner marks NOT_RECEIVED with feedback
+      await act(() => {
+        input(tree, 'Ghi chú chưa nhận tiền kỳ 2026-12')!.props.onChangeText(
+          'Chưa thấy giao dịch trên sao kê',
+        );
+      });
+      await act(async () =>
+        button(tree, 'Chưa nhận được tiền kỳ 2026-12')!.props.onPress(),
+      );
+      expect(fetchMock.mock.calls[2][0]).toContain(
+        '/invoices/inv-pending/reject-payment',
+      );
+      expect(visibleText(tree)).toContain('Chưa thấy giao dịch trên sao kê');
+
+      // Owner later confirms PAID
+      await act(async () =>
+        button(tree, 'Hoàn tất kỳ 2026-12')!.props.onPress(),
+      );
+      expect(fetchMock.mock.calls[3][0]).toContain(
+        '/invoices/inv-pending/confirm-payment',
+      );
+      expect(visibleText(tree)).toContain('Đã xác nhận');
     } finally {
       await act(() => tree.unmount());
     }

@@ -11,6 +11,7 @@ import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.security.JwtService;
 import com.olhub.roomforus.service.auth.AuthService;
+import com.olhub.roomforus.service.payment.PaymentQrService;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.UUID;
@@ -22,6 +23,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 @Slf4j
 @Service
@@ -33,6 +35,7 @@ public class AuthServiceImpl implements AuthService {
     private final UserRepository users;
     private final PasswordEncoder passwords;
     private final JwtService tokens;
+    private final PaymentQrService paymentQrs;
 
     @Override
     @Transactional
@@ -51,8 +54,9 @@ public class AuthServiceImpl implements AuthService {
         user.setEmail(email);
         user.setPasswordHash(passwords.encode(request.password()));
 
+        User saved;
         try {
-            return toResponse(users.saveAndFlush(user));
+            saved = users.saveAndFlush(user);
         } catch (DataIntegrityViolationException exception) {
             if (exception.getCause() instanceof ConstraintViolationException constraint
                     && "users_email_key".equals(constraint.getConstraintName())) {
@@ -60,6 +64,14 @@ public class AuthServiceImpl implements AuthService {
             }
             throw exception;
         }
+
+        if (request.paymentQrBase64() != null) {
+            UUID qrId = paymentQrs.saveFromBase64(saved.getId(), request.paymentQrBase64());
+            saved.setPaymentQrId(qrId);
+            users.saveAndFlush(saved);
+        }
+
+        return toResponse(saved);
     }
 
     @Override
@@ -112,7 +124,33 @@ public class AuthServiceImpl implements AuthService {
         return toResponse(user);
     }
 
+    @Override
+    @Transactional
+    public UserResponse updatePaymentQr(UUID id, MultipartFile file) {
+        User user = users.lockById(id)
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        UUID qrId = paymentQrs.saveFromMultipart(user.getId(), file);
+        user.setPaymentQrId(qrId);
+        users.saveAndFlush(user);
+        return toResponse(user);
+    }
+
+    @Override
+    @Transactional
+    public UserResponse removePaymentQr(UUID id) {
+        User user = users.lockById(id)
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        user.setPaymentQrId(null);
+        users.saveAndFlush(user);
+        return toResponse(user);
+    }
+
     private UserResponse toResponse(User user) {
-        return new UserResponse(user.getId(), user.getFullName(), user.getEmail(), user.getPhone());
+        return new UserResponse(
+                user.getId(),
+                user.getFullName(),
+                user.getEmail(),
+                user.getPhone(),
+                paymentQrs.publicUrl(user.getPaymentQrId()));
     }
 }

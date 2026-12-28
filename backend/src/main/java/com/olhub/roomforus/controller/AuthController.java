@@ -2,7 +2,7 @@ package com.olhub.roomforus.controller;
 
 import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
-import com.olhub.roomforus.dto.request.ChangePasswordRequest;
+import com.olhub.roomforus.dto.request.ChangePasswordOtpRequest;
 import com.olhub.roomforus.dto.request.ForgotPasswordRequest;
 import com.olhub.roomforus.dto.request.LoginRequest;
 import com.olhub.roomforus.dto.request.RegisterRequest;
@@ -21,13 +21,17 @@ import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 @Slf4j
 @RestController
@@ -55,11 +59,20 @@ public class AuthController {
         return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.PASSWORD_RESET, locale), null);
     }
 
-    @PatchMapping("/me/password")
-    public ResponseGeneral<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request, Locale locale) {
+    @PostMapping("/me/password/otp")
+    public ResponseGeneral<Void> requestPasswordChangeCode(Locale locale) {
         var userId = SecurityUtils.getCurrentUserId()
                 .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
-        auth.changePassword(userId, request.currentPassword(), request.newPassword());
+        passwordReset.requestResetForUser(userId, locale);
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.RESET_CODE_SENT, locale), null);
+    }
+
+    @PatchMapping("/me/password")
+    public ResponseGeneral<Void> changePasswordWithCode(
+            @Valid @RequestBody ChangePasswordOtpRequest request, Locale locale) {
+        var userId = SecurityUtils.getCurrentUserId()
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        passwordReset.resetPasswordForUser(userId, request.code(), request.newPassword());
         return new ResponseGeneral<>("OK", messages.getMessage("auth.password-updated", locale), null);
     }
 
@@ -93,5 +106,22 @@ public class AuthController {
                 .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
         return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.PHONE_UPDATED, locale),
                 auth.updatePhone(userId, request.phone()));
+    }
+
+    @PostMapping(value = "/me/payment-qr", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseGeneral<UserResponse> uploadPaymentQr(
+            @RequestPart("file") MultipartFile file, Locale locale) {
+        var userId = SecurityUtils.getCurrentUserId()
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.PAYMENT_QR_UPDATED, locale),
+                auth.updatePaymentQr(userId, file));
+    }
+
+    @DeleteMapping("/me/payment-qr")
+    public ResponseGeneral<UserResponse> removePaymentQr(Locale locale) {
+        var userId = SecurityUtils.getCurrentUserId()
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.PAYMENT_QR_REMOVED, locale),
+                auth.removePaymentQr(userId));
     }
 }

@@ -14,10 +14,12 @@ import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.repository.RentalContractRepository;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.service.invoice.InvoiceService;
+import com.olhub.roomforus.service.payment.PaymentQrService;
 import java.math.BigDecimal;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -37,6 +39,7 @@ public class InvoiceServiceImpl implements InvoiceService {
     private final RentalContractRepository contracts;
     private final ListingRepository listings;
     private final UserRepository users;
+    private final PaymentQrService paymentQrs;
 
     @Override
     @Transactional
@@ -65,6 +68,12 @@ public class InvoiceServiceImpl implements InvoiceService {
             throw new BusinessException(ErrorCode.INVOICE_ALREADY_EXISTS);
         }
 
+        User owner = users.findById(ownerId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVOICE_NOT_FOUND));
+        if (owner.getPaymentQrId() == null) {
+            throw new BusinessException(ErrorCode.INVOICE_OWNER_QR_MISSING);
+        }
+
         BigDecimal roomRent = input.roomRent() != null ? input.roomRent() : contract.getMonthlyRent();
         int electricUsage = input.electricEnd() - input.electricStart();
         int waterUsage = input.waterEnd() - input.waterStart();
@@ -88,6 +97,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setDueDate(input.dueDate());
         invoice.setNote(input.note());
         invoice.setStatus(Invoice.Status.UNPAID);
+        invoice.setPaymentQrId(owner.getPaymentQrId());
 
         Invoice saved;
         try {
@@ -101,7 +111,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
 
         User tenant = users.findById(contract.getTenantId()).orElse(null);
-        return toResponse(saved, contract, listing, tenant);
+        return toResponse(saved, contract, listing, tenant, owner);
     }
 
     @Override
@@ -118,8 +128,9 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
 
         User tenant = users.findById(contract.getTenantId()).orElse(null);
+        User owner = users.findById(listing.getOwnerId()).orElse(null);
         return invoices.findByContractIdOrderByBillingMonthDescCreatedAtDesc(contractId).stream()
-                .map(invoice -> toResponse(invoice, contract, listing, tenant))
+                .map(invoice -> toResponse(invoice, contract, listing, tenant, owner))
                 .toList();
     }
 
@@ -136,13 +147,18 @@ public class InvoiceServiceImpl implements InvoiceService {
         List<UUID> listingIds = tenantContracts.stream().map(RentalContract::getListingId).distinct().toList();
         Map<UUID, Listing> listingById = listings.findAllById(listingIds).stream()
                 .collect(Collectors.toMap(Listing::getId, Function.identity()));
+        List<UUID> ownerIds = listingById.values().stream()
+                .map(Listing::getOwnerId).filter(Objects::nonNull).distinct().toList();
+        Map<UUID, User> ownerById = users.findAllById(ownerIds).stream()
+                .collect(Collectors.toMap(User::getId, Function.identity()));
         User tenant = users.findById(tenantId).orElse(null);
 
         return invoices.findByContractIdInOrderByBillingMonthDescCreatedAtDesc(contractById.keySet()).stream()
                 .map(invoice -> {
                     RentalContract contract = contractById.get(invoice.getContractId());
                     Listing listing = contract != null ? listingById.get(contract.getListingId()) : null;
-                    return toResponse(invoice, contract, listing, tenant);
+                    User owner = listing != null ? ownerById.get(listing.getOwnerId()) : null;
+                    return toResponse(invoice, contract, listing, tenant, owner);
                 })
                 .toList();
     }
@@ -163,10 +179,15 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
 
         User tenant = users.findById(contract.getTenantId()).orElse(null);
-        return toResponse(invoice, contract, listing, tenant);
+        User owner = users.findById(listing.getOwnerId()).orElse(null);
+        return toResponse(invoice, contract, listing, tenant, owner);
     }
 
-    private InvoiceResponse toResponse(Invoice invoice, RentalContract contract, Listing listing, User tenant) {
+    public InvoiceResponse toResponse(
+            Invoice invoice, RentalContract contract, Listing listing, User tenant, User owner) {
+        UUID qrId = invoice.getPaymentQrId() != null
+                ? invoice.getPaymentQrId()
+                : (owner != null ? owner.getPaymentQrId() : null);
         return new InvoiceResponse(
                 invoice.getId(),
                 invoice.getContractId(),
@@ -174,6 +195,8 @@ public class InvoiceServiceImpl implements InvoiceService {
                 listing != null ? listing.getTitle() : null,
                 contract != null ? contract.getTenantId() : null,
                 tenant != null ? tenant.getFullName() : null,
+                owner != null ? owner.getFullName() : null,
+                owner != null ? owner.getPhone() : null,
                 invoice.getBillingMonth(),
                 invoice.getRoomRent(),
                 invoice.getElectricStart(),
@@ -190,6 +213,10 @@ public class InvoiceServiceImpl implements InvoiceService {
                 invoice.getDueDate(),
                 invoice.getNote(),
                 invoice.getStatus().name(),
+                paymentQrs.publicUrl(qrId),
+                invoice.getPaymentReportedAt(),
+                invoice.getPaymentRejectedAt(),
+                invoice.getPaymentFeedback(),
                 invoice.getPaidAt(),
                 invoice.getCreatedAt()
         );

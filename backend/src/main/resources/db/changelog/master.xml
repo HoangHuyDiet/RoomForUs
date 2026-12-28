@@ -23,4 +23,5 @@
     <include file="changes/20261229-0100-admin-console.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261229-0200-verification-evidence.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261229-0300-verification-multiple-evidence.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261229-1000-qr-payment-and-confirmation.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

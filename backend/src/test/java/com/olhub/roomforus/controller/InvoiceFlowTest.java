@@ -13,6 +13,7 @@ import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.repository.RentalContractRepository;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.security.JwtService;
+import com.olhub.roomforus.service.payment.PaymentQrService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -30,16 +31,21 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 class InvoiceFlowTest {
 
+    // Valid 1x1 PNG pixel encoded as base64
+    private static final String SAMPLE_QR_BASE64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
     @Autowired private MockMvc http;
     @Autowired private ObjectMapper json;
     @Autowired private UserRepository users;
     @Autowired private ListingRepository listings;
     @Autowired private RentalContractRepository contracts;
+    @Autowired private PaymentQrService paymentQrs;
     @Autowired private JwtService jwt;
 
     @Test
-    void ownerCreatesInvoiceAndOnlyOwnerAndTenantCanViewIt() throws Exception {
-        UUID ownerId = userId("Chủ phòng");
+    void ownerCreatesInvoiceWithQrAndOnlyOwnerAndTenantCanViewIt() throws Exception {
+        UUID ownerId = ownerWithQr("Chủ phòng");
         UUID tenantId = userId("Người thuê A");
         UUID outsiderId = userId("Người ngoài");
         Listing listing = listing(ownerId, "Phòng ban công sáng");
@@ -59,14 +65,12 @@ class InvoiceFlowTest {
                 }
                 """;
 
-        // Tenant and outsider cannot create invoice
         http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
                         .header("Authorization", bearer(tenantId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isForbidden());
 
-        // Owner creates invoice -> 201 with server-computed totals (3,200,000 + 50*3500 + 5*18000 = 3,465,000)
         String body = http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -80,10 +84,10 @@ class InvoiceFlowTest {
                 .andExpect(jsonPath("$.data.waterAmount").value(90000))
                 .andExpect(jsonPath("$.data.totalAmount").value(3465000))
                 .andExpect(jsonPath("$.data.status").value("UNPAID"))
+                .andExpect(jsonPath("$.data.paymentQrUrl").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
         String invoiceId = json.readTree(body).path("data").path("id").asText();
 
-        // Duplicate month is rejected with 409
         http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -91,7 +95,6 @@ class InvoiceFlowTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVOICE_ALREADY_EXISTS"));
 
-        // Owner & tenant can view contract invoices and detail
         for (UUID allowed : new UUID[] {ownerId, tenantId}) {
             http.perform(get("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
                             .header("Authorization", bearer(allowed)))
@@ -105,7 +108,6 @@ class InvoiceFlowTest {
                     .andExpect(jsonPath("$.data.totalAmount").value(3465000));
         }
 
-        // Tenant sees invoice in /me/invoices; outsider sees empty list and 403 on contract/detail
         http.perform(get("/api/v1/me/invoices").header("Authorization", bearer(tenantId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
@@ -125,9 +127,30 @@ class InvoiceFlowTest {
     }
 
     @Test
-    void rejectsInvalidMeterReadingsAndEndedContract() throws Exception {
-        UUID ownerId = userId("Chủ phòng");
+    void rejectsOwnerWithoutQrInvalidMeterReadingsAndEndedContract() throws Exception {
+        UUID ownerNoQr = userId("Chủ chưa có QR");
+        UUID ownerId = ownerWithQr("Chủ phòng");
         UUID tenantId = userId("Người thuê");
+
+        Listing noQrListing = listing(ownerNoQr, "Phòng chưa có QR");
+        RentalContract noQrContract = contract(noQrListing.getId(), tenantId, BigDecimal.valueOf(2_500_000), null);
+        http.perform(post("/api/v1/rental-contracts/" + noQrContract.getId() + "/invoices")
+                        .header("Authorization", bearer(ownerNoQr))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "billingMonth": "2026-12",
+                                  "electricStart": 100,
+                                  "electricEnd": 120,
+                                  "electricUnitPrice": 3500,
+                                  "waterStart": 10,
+                                  "waterEnd": 12,
+                                  "waterUnitPrice": 15000
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_OWNER_QR_MISSING"));
+
         Listing listing = listing(ownerId, "Phòng kiểm tra");
         RentalContract active = contract(listing.getId(), tenantId, BigDecimal.valueOf(2_500_000), null);
 
@@ -169,7 +192,7 @@ class InvoiceFlowTest {
 
     @Test
     void rejectsBillingMonthBeforeContractStartAndAllowsStartMonthForFirstDayAndMidMonthContracts() throws Exception {
-        UUID ownerId = userId("Chủ phòng kỳ");
+        UUID ownerId = ownerWithQr("Chủ phòng kỳ");
         UUID tenantFirstId = userId("Người thuê đầu tháng");
         UUID tenantMidId = userId("Người thuê giữa tháng");
         String tenantFirstEmail = users.findById(tenantFirstId).orElseThrow().getEmail();
@@ -178,7 +201,6 @@ class InvoiceFlowTest {
         Listing firstListing = listing(ownerId, "Phòng đầu tháng");
         Listing midListing = listing(ownerId, "Phòng giữa tháng");
 
-        // Create contracts via real rental-contracts API (2026-12-01 and mid-month 2026-12-15)
         String firstContractResp = http.perform(post("/api/v1/me/listings/" + firstListing.getId() + "/rental-contracts")
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -230,7 +252,6 @@ class InvoiceFlowTest {
                 }
                 """;
 
-        // 1. Preceding month (2026-11) rejected for both 2026-12-01 and 2026-12-15 contracts; no invoices saved
         http.perform(post("/api/v1/rental-contracts/" + firstContractId + "/invoices")
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -253,7 +274,6 @@ class InvoiceFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isEmpty());
 
-        // 2. Start month (2026-12) succeeds for BOTH 2026-12-01 and mid-month 2026-12-15 contracts
         http.perform(post("/api/v1/rental-contracts/" + firstContractId + "/invoices")
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -299,6 +319,15 @@ class InvoiceFlowTest {
         contract.setMonthlyRent(rent);
         contract.setEndedAt(endedAt);
         return contracts.saveAndFlush(contract);
+    }
+
+    private UUID ownerWithQr(String fullName) {
+        UUID id = userId(fullName);
+        UUID qrId = paymentQrs.saveFromBase64(id, SAMPLE_QR_BASE64);
+        User owner = users.findById(id).orElseThrow();
+        owner.setPaymentQrId(qrId);
+        users.saveAndFlush(owner);
+        return id;
     }
 
     private UUID userId(String fullName) {

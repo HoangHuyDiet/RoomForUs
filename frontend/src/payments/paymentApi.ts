@@ -1,12 +1,26 @@
 import { request } from '../api/client';
 
 export type PaymentType = 'DEPOSIT' | 'INVOICE';
-export type PaymentStatus = 'PENDING' | 'SUCCEEDED' | 'FAILED';
+export type PaymentStatus = 'PENDING_CONFIRMATION' | 'SUCCEEDED' | 'NOT_RECEIVED';
+
+export type ContractPaymentQrInfo = {
+  contractId: string;
+  listingId: string;
+  listingTitle: string;
+  monthlyRent: number;
+  ownerId: string;
+  ownerName?: string | null;
+  ownerPhone?: string | null;
+  ownerPaymentQrUrl?: string | null;
+};
 
 export type PaymentTransaction = {
   id: string;
   payerId: string;
+  payerName?: string | null;
   recipientId: string;
+  recipientName?: string | null;
+  recipientPhone?: string | null;
   contractId: string;
   invoiceId?: string | null;
   listingId: string;
@@ -16,12 +30,9 @@ export type PaymentTransaction = {
   description: string;
   status: PaymentStatus;
   provider: string;
+  paymentQrUrl?: string | null;
   idempotencyKey: string;
   providerRef: string;
-  simulationEnabled?: boolean;
-  paymentUrl: string;
-  vnpTransactionNo?: string | null;
-  vnpResponseCode?: string | null;
   failureReason?: string | null;
   completedAt?: string | null;
   createdAt: string;
@@ -37,6 +48,11 @@ export type CreatePaymentInput = {
 };
 
 export const paymentApi = {
+  contractQrInfo: (token: string, contractId: string) =>
+    request<ContractPaymentQrResponse>(
+      '/payments/contracts/' + contractId + '/qr-info',
+      { headers: { Authorization: 'Bearer ' + token } },
+    ),
   create: (token: string, input: CreatePaymentInput) =>
     request<PaymentTransaction>('/payments', {
       method: 'POST',
@@ -46,23 +62,20 @@ export const paymentApi = {
       },
       body: JSON.stringify(input),
     }),
-  simulateVnpayCallback: (
-    token: string,
-    transactionId: string,
-    responseCode: string,
-    transactionNo?: string,
-  ) =>
-    request<PaymentTransaction>(
-      '/payments/' + transactionId + '/vnpay/callback',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + token,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ responseCode, transactionNo }),
+  confirm: (token: string, transactionId: string) =>
+    request<PaymentTransaction>('/payments/' + transactionId + '/confirm', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  reject: (token: string, transactionId: string, note?: string) =>
+    request<PaymentTransaction>('/payments/' + transactionId + '/reject', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
       },
-    ),
+      body: JSON.stringify({ note: note || undefined }),
+    }),
   mine: (token: string) =>
     request<PaymentTransaction[]>('/me/payments', {
       headers: { Authorization: 'Bearer ' + token },
@@ -76,3 +89,5 @@ export const paymentApi = {
       headers: { Authorization: 'Bearer ' + token },
     }),
 };
+
+type ContractPaymentQrResponse = ContractPaymentQrInfo;

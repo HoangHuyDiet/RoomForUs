@@ -20,14 +20,15 @@ import PaymentSandboxScreen from './PaymentSandboxScreen';
 
 type Props = {
   token: string;
+  currentUserId?: string;
   onBack: () => void;
   onExpired: () => void;
 };
 
 const statusLabels: Record<PaymentStatus, string> = {
-  PENDING: 'Đang chờ',
-  SUCCEEDED: 'Thành công',
-  FAILED: 'Thất bại',
+  PENDING_CONFIRMATION: 'Chờ xác nhận',
+  SUCCEEDED: 'Đã xác nhận',
+  NOT_RECEIVED: 'Chưa nhận được tiền',
 };
 
 const typeLabels: Record<PaymentType, string> = {
@@ -37,6 +38,7 @@ const typeLabels: Record<PaymentType, string> = {
 
 export default function PaymentHistoryScreen({
   token,
+  currentUserId,
   onBack,
   onExpired,
 }: Props) {
@@ -87,6 +89,7 @@ export default function PaymentHistoryScreen({
   }, [onBack, selected]);
 
   if (selected) {
+    const isOwner = Boolean(currentUserId && selected.recipientId === currentUserId);
     return (
       <PaymentSandboxScreen
         key={selected.id}
@@ -94,6 +97,7 @@ export default function PaymentHistoryScreen({
         contractId={selected.contractId}
         title={selected.listingTitle || 'Chi tiết giao dịch'}
         initialTransaction={selected}
+        ownerMode={isOwner}
         onBack={() => {
           setSelected(null);
           load();
@@ -125,37 +129,44 @@ export default function PaymentHistoryScreen({
           <Text style={styles.muted}>Bạn chưa có giao dịch thanh toán hoặc đặt cọc nào.</Text>
         </View>
       ) : null}
-      {items.map(item => (
-        <Pressable
-          key={item.id}
-          accessibilityRole="button"
-          accessibilityLabel={`Xem giao dịch ${item.providerRef}`}
-          onPress={() => setSelected(item)}
-          style={styles.card}
-        >
-          <View style={styles.rowBetween}>
-            <Text style={styles.name}>
-              {item.listingTitle || typeLabels[item.type]}
+      {items.map(item => {
+        const isOwner = Boolean(currentUserId && item.recipientId === currentUserId);
+        return (
+          <Pressable
+            key={item.id}
+            accessibilityRole="button"
+            accessibilityLabel={`Xem giao dịch ${item.providerRef}`}
+            onPress={() => setSelected(item)}
+            style={styles.card}
+          >
+            <View style={styles.rowBetween}>
+              <Text style={styles.name}>
+                {item.listingTitle || typeLabels[item.type]}
+              </Text>
+              <Text
+                style={[
+                  styles.badge,
+                  item.status === 'SUCCEEDED' && styles.badgeSuccess,
+                  item.status === 'NOT_RECEIVED' && styles.badgeFailed,
+                ]}
+              >
+                {statusLabels[item.status]}
+              </Text>
+            </View>
+            <Text style={styles.amount}>
+              {`${item.amount.toLocaleString('vi-VN')} đ · ${typeLabels[item.type]}`}
             </Text>
-            <Text
-              style={[
-                styles.badge,
-                item.status === 'SUCCEEDED' && styles.badgeSuccess,
-                item.status === 'FAILED' && styles.badgeFailed,
-              ]}
-            >
-              {statusLabels[item.status]}
+            <Text style={styles.muted}>
+              {isOwner
+                ? `Nhận từ ${item.payerName || 'người thuê'} · ${item.providerRef}`
+                : `Chuyển cho ${item.recipientName || 'chủ phòng'} · ${item.providerRef}`}
             </Text>
-          </View>
-          <Text style={styles.amount}>
-            {`${item.amount.toLocaleString('vi-VN')} đ · ${typeLabels[item.type]}`}
-          </Text>
-          <Text style={styles.muted}>{`Mã: ${item.providerRef}`}</Text>
-          {item.failureReason ? (
-            <Text style={styles.error}>{item.failureReason}</Text>
-          ) : null}
-        </Pressable>
-      ))}
+            {item.failureReason ? (
+              <Text style={styles.error}>{item.failureReason}</Text>
+            ) : null}
+          </Pressable>
+        );
+      })}
       <ActionButton label="Làm mới" onPress={load} disabled={busy} secondary />
     </ScrollView>
   );

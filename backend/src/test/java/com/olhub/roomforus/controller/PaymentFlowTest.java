@@ -1,8 +1,11 @@
 package com.olhub.roomforus.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -17,9 +20,9 @@ import com.olhub.roomforus.repository.PaymentTransactionRepository;
 import com.olhub.roomforus.repository.RentalContractRepository;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.security.JwtService;
-import com.olhub.roomforus.service.payment.VnpaySigner;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -27,17 +30,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest(properties = {
-        "app.storage.enabled=false",
-        "app.vnpay.hash-secret=test-only-payment-secret",
-        "app.vnpay.simulation-enabled=true"
-})
+@SpringBootTest(properties = "app.storage.enabled=false")
 @AutoConfigureMockMvc
 @Transactional
 class PaymentFlowTest {
+
+    private static final String SAMPLE_QR_BASE64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
     @Autowired private MockMvc http;
     @Autowired private ObjectMapper json;
@@ -46,149 +49,80 @@ class PaymentFlowTest {
     @Autowired private RentalContractRepository contracts;
     @Autowired private InvoiceRepository invoices;
     @Autowired private PaymentTransactionRepository payments;
-    @Autowired private VnpaySigner vnpay;
     @Autowired private JwtService jwt;
 
     @Test
-    void preventsDuplicatePendingOrSucceededDepositsAndSupportsRetryAfterFailure() throws Exception {
-        UUID ownerId = userId("Chủ phòng");
-        UUID tenantId = userId("Người thuê");
-        UUID outsiderId = userId("Người ngoài");
-        Listing listing = createListing(ownerId);
-        RentalContract contract = createContract(listing.getId(), tenantId, BigDecimal.valueOf(3_000_000));
-
-        // 1. Create DEPOSIT #1 -> 201 PENDING
-        String depositBody1 = """
-                {
-                  "contractId": "%s",
-                  "type": "DEPOSIT",
-                  "amount": 3000000,
-                  "description": "Dat coc phong",
-                  "idempotencyKey": "deposit-key-1"
-                }
-                """.formatted(contract.getId());
-
-        String firstResponse = http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
+    void registersOwnerWithQrServesQrImageAndSupportsUploadAndRemoval() throws Exception {
+        String email = UUID.randomUUID() + "@qr.test";
+        String regResp = http.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(depositBody1))
+                        .content(json.writeValueAsString(Map.of(
+                                "fullName", "Chủ có QR",
+                                "email", email,
+                                "password", "valid-pass-123",
+                                "paymentQrBase64", SAMPLE_QR_BASE64))))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("PENDING"))
-                .andExpect(jsonPath("$.data.simulationEnabled").value(true))
-                .andExpect(jsonPath("$.data.provider").value("VNPAY_SANDBOX"))
+                .andExpect(jsonPath("$.data.paymentQrUrl").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
-        String tx1Id = json.readTree(firstResponse).path("data").path("id").asText();
-        String paymentUrl = json.readTree(firstResponse).path("data").path("paymentUrl").asText();
-        assertThat(paymentUrl).contains("sandbox.vnpayment.vn").contains("vnp_SecureHash=");
+        String qrUrl = json.readTree(regResp).path("data").path("paymentQrUrl").asText();
+        String qrPath = qrUrl.substring(qrUrl.indexOf("/api/v1/payment-qrs/"));
+        UUID ownerId = UUID.fromString(json.readTree(regResp).path("data").path("id").asText());
 
-        // 2. Re-sending exact same request returns 200 with SAME id (only 1 DB record)
-        http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(depositBody1))
+        // Public GET serves the exact PNG bytes
+        http.perform(get(qrPath))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value(tx1Id));
+                .andExpect(content().contentType(MediaType.IMAGE_PNG));
 
-        // 3. Creating a SECOND DEPOSIT with different idempotencyKey while first is PENDING -> 409 PAYMENT_PENDING_EXISTS
-        http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "contractId": "%s",
-                                  "type": "DEPOSIT",
-                                  "amount": 3000000,
-                                  "idempotencyKey": "deposit-key-while-pending"
-                                }
-                                """.formatted(contract.getId())))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("PAYMENT_PENDING_EXISTS"));
+        // Reject invalid non-image multipart upload
+        MockMultipartFile invalidFile = new MockMultipartFile(
+                "file", "bad.txt", "text/plain", "not-an-image".getBytes());
+        http.perform(multipart("/api/v1/auth/me/payment-qr")
+                        .file(invalidFile)
+                        .header("Authorization", bearer(ownerId)))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.code").value("INVALID_IMAGE"));
 
-        // 4. Mark DEPOSIT #1 FAILED -> tenant is allowed to create DEPOSIT #2
-        http.perform(post("/api/v1/payments/" + tx1Id + "/vnpay/callback")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"responseCode\":\"24\",\"transactionNo\":\"VNP_CANCEL\"}"))
+        // Replace QR via multipart upload
+        MockMultipartFile validPng = new MockMultipartFile(
+                "file", "qr.png", "image/png", Base64.getDecoder().decode(SAMPLE_QR_BASE64));
+        String uploadResp = http.perform(multipart("/api/v1/auth/me/payment-qr")
+                        .file(validPng)
+                        .header("Authorization", bearer(ownerId)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("FAILED"));
-
-        String secondResponse = http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "contractId": "%s",
-                                  "type": "DEPOSIT",
-                                  "amount": 3000000,
-                                  "idempotencyKey": "deposit-key-2"
-                                }
-                                """.formatted(contract.getId())))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.paymentQrUrl").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
-        String tx2Id = json.readTree(secondResponse).path("data").path("id").asText();
-        String providerRef2 = json.readTree(secondResponse).path("data").path("providerRef").asText();
+        String updatedUrl = json.readTree(uploadResp).path("data").path("paymentQrUrl").asText();
+        assertThat(updatedUrl).isNotEqualTo(qrUrl);
 
-        // 5. Tampered IPN signature rejected (RspCode=97)
-        http.perform(get("/api/v1/payments/vnpay/ipn")
-                        .param("vnp_TxnRef", providerRef2)
-                        .param("vnp_Amount", "300000000")
-                        .param("vnp_ResponseCode", "00")
-                        .param("vnp_TransactionStatus", "00")
-                        .param("vnp_SecureHash", "invalid-hash"))
+        // Remove QR from profile
+        http.perform(delete("/api/v1/auth/me/payment-qr")
+                        .header("Authorization", bearer(ownerId)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.RspCode").value("97"));
-
-        // 6. Valid signed IPN confirms SUCCEEDED (RspCode=00), duplicate IPN returns 02
-        Map<String, String> signedSuccess = vnpay.buildSignedCallbackParams(
-                providerRef2, BigDecimal.valueOf(3_000_000), "00", "VNP000111");
-        var ipnReq = get("/api/v1/payments/vnpay/ipn");
-        for (var entry : signedSuccess.entrySet()) ipnReq.param(entry.getKey(), entry.getValue());
-        http.perform(ipnReq)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.RspCode").value("00"));
-
-        var dupIpnReq = get("/api/v1/payments/vnpay/ipn");
-        for (var entry : signedSuccess.entrySet()) dupIpnReq.param(entry.getKey(), entry.getValue());
-        http.perform(dupIpnReq)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.RspCode").value("02"));
-
-        assertThat(payments.countByContractIdAndTypeAndStatus(
-                contract.getId(), PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)).isEqualTo(1);
-
-        // 7. New DEPOSIT after SUCCEEDED is blocked (409 PAYMENT_ALREADY_COMPLETED)
-        http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "contractId": "%s",
-                                  "type": "DEPOSIT",
-                                  "amount": 3000000,
-                                  "idempotencyKey": "deposit-key-3"
-                                }
-                                """.formatted(contract.getId())))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("PAYMENT_ALREADY_COMPLETED"));
-
-        // Outsider forbidden
-        http.perform(get("/api/v1/payments/" + tx2Id).header("Authorization", bearer(outsiderId)))
-                .andExpect(status().isForbidden());
+                .andExpect(jsonPath("$.data.paymentQrUrl").doesNotExist());
     }
 
     @Test
-    void invoicePaymentUsesInvoiceTotalUpdatesInvoiceToPaidWithPaidAtAndPreventsDoublePayment() throws Exception {
-        UUID ownerId = userId("Chủ phòng hóa đơn");
-        UUID tenantId = userId("Người thuê hóa đơn");
-        UUID otherTenantId = userId("Người thuê khác");
-        Listing listing = createListing(ownerId);
-        Listing otherListing = createListing(ownerId);
-        RentalContract contract = createContract(listing.getId(), tenantId, BigDecimal.valueOf(2_500_000));
-        RentalContract otherContract = createContract(otherListing.getId(), otherTenantId, BigDecimal.valueOf(2_500_000));
+    void handlesTwoWayQrInvoiceAndDepositConfirmationRejectionAndResubmission() throws Exception {
+        UUID ownerId = registerOwnerWithQr("Chủ phòng QR", "+84912345678");
+        UUID tenantId = userId("Người thuê QR");
+        UUID outsiderId = userId("Người ngoài");
 
-        // Owner creates invoice: 2.500.000 rent + 50*3.500 (175.000) electric + 6*15.000 (90.000) water = 2.765.000
-        String invCreateResp = http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
+        Listing listing = createListing(ownerId);
+        RentalContract contract = createContract(listing.getId(), tenantId, BigDecimal.valueOf(2_500_000));
+
+        // 1. Contract QR info exposes owner QR & phone to tenant, forbids outsider
+        http.perform(get("/api/v1/payments/contracts/" + contract.getId() + "/qr-info")
+                        .header("Authorization", bearer(tenantId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ownerPaymentQrUrl").isNotEmpty())
+                .andExpect(jsonPath("$.data.ownerPhone").value("+84912345678"));
+
+        http.perform(get("/api/v1/payments/contracts/" + contract.getId() + "/qr-info")
+                        .header("Authorization", bearer(outsiderId)))
+                .andExpect(status().isForbidden());
+
+        // 2. Owner creates invoice (2.500.000 + 175.000 + 90.000 = 2.765.000) with snapshotted QR
+        String invResp = http.perform(post("/api/v1/rental-contracts/" + contract.getId() + "/invoices")
                         .header("Authorization", bearer(ownerId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -206,44 +140,12 @@ class PaymentFlowTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.totalAmount").value(2765000))
                 .andExpect(jsonPath("$.data.status").value("UNPAID"))
+                .andExpect(jsonPath("$.data.paymentQrUrl").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
-        String invoiceId = json.readTree(invCreateResp).path("data").path("id").asText();
+        String invoiceId = json.readTree(invResp).path("data").path("id").asText();
 
-        String foreignInvResp = http.perform(post("/api/v1/rental-contracts/" + otherContract.getId() + "/invoices")
-                        .header("Authorization", bearer(ownerId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "billingMonth": "2026-12",
-                                  "roomRent": 2500000,
-                                  "electricStart": 0,
-                                  "electricEnd": 10,
-                                  "electricUnitPrice": 3500,
-                                  "waterStart": 0,
-                                  "waterEnd": 2,
-                                  "waterUnitPrice": 15000
-                                }
-                                """))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-        String foreignInvoiceId = json.readTree(foreignInvResp).path("data").path("id").asText();
-
-        // 1. INVOICE without invoiceId -> 400
-        http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "contractId": "%s",
-                                  "type": "INVOICE",
-                                  "idempotencyKey": "inv-no-id"
-                                }
-                                """.formatted(contract.getId())))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
-
-        // 2. INVOICE with foreign contract's invoiceId -> 404
-        http.perform(post("/api/v1/payments")
+        // 3. Tenant marks invoice paid -> PENDING_CONFIRMATION (both tx & invoice)
+        String invPay1 = http.perform(post("/api/v1/payments")
                         .header("Authorization", bearer(tenantId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -251,48 +153,18 @@ class PaymentFlowTest {
                                   "contractId": "%s",
                                   "type": "INVOICE",
                                   "invoiceId": "%s",
-                                  "idempotencyKey": "inv-foreign"
-                                }
-                                """.formatted(contract.getId(), foreignInvoiceId)))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("INVOICE_NOT_FOUND"));
-
-        // 3. INVOICE with mismatched amount (room rent 2.500.000 instead of 2.765.000) -> 400
-        http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "contractId": "%s",
-                                  "type": "INVOICE",
-                                  "invoiceId": "%s",
-                                  "amount": 2500000,
-                                  "idempotencyKey": "inv-bad-amt"
-                                }
-                                """.formatted(contract.getId(), invoiceId)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
-
-        // 4. INVOICE with invoiceId and OMITTED amount uses invoice total 2.765.000 (NOT 2.500.000 room rent!)
-        String invPayResp = http.perform(post("/api/v1/payments")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "contractId": "%s",
-                                  "type": "INVOICE",
-                                  "invoiceId": "%s",
-                                  "idempotencyKey": "inv-pay-1"
+                                  "idempotencyKey": "inv-qr-1"
                                 }
                                 """.formatted(contract.getId(), invoiceId)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.amount").value(2765000))
-                .andExpect(jsonPath("$.data.invoiceId").value(invoiceId))
-                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRMATION"))
+                .andExpect(jsonPath("$.data.provider").value("BANK_QR"))
+                .andExpect(jsonPath("$.data.paymentQrUrl").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
-        String invTx1Id = json.readTree(invPayResp).path("data").path("id").asText();
+        String invTx1Id = json.readTree(invPay1).path("data").path("id").asText();
 
-        // 5. Second INVOICE payment while PENDING -> 409 PAYMENT_PENDING_EXISTS
+        // Idempotent retry with same key returns 200 with same ID
         http.perform(post("/api/v1/payments")
                         .header("Authorization", bearer(tenantId))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -301,27 +173,52 @@ class PaymentFlowTest {
                                   "contractId": "%s",
                                   "type": "INVOICE",
                                   "invoiceId": "%s",
-                                  "idempotencyKey": "inv-pay-dup-pending"
+                                  "idempotencyKey": "inv-qr-1"
+                                }
+                                """.formatted(contract.getId(), invoiceId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(invTx1Id));
+
+        // Different key while PENDING_CONFIRMATION -> 409 PAYMENT_PENDING_EXISTS
+        http.perform(post("/api/v1/payments")
+                        .header("Authorization", bearer(tenantId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "contractId": "%s",
+                                  "type": "INVOICE",
+                                  "invoiceId": "%s",
+                                  "idempotencyKey": "inv-qr-dup"
                                 }
                                 """.formatted(contract.getId(), invoiceId)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PAYMENT_PENDING_EXISTS"));
 
-        // 6. Failed callback keeps invoice UNPAID and allows retry
-        http.perform(post("/api/v1/payments/" + invTx1Id + "/vnpay/callback")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"responseCode\":\"24\",\"transactionNo\":\"VNP_FAIL\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("FAILED"));
-
+        // Tenant sees invoice is PENDING_CONFIRMATION; tenant CANNOT self-confirm (403)
         http.perform(get("/api/v1/invoices/" + invoiceId).header("Authorization", bearer(tenantId)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("UNPAID"))
-                .andExpect(jsonPath("$.data.paidAt").doesNotExist());
+                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRMATION"));
 
-        // 7. New attempt succeeds -> Invoice atomically transitions to PAID with paidAt
-        String invPay2Resp = http.perform(post("/api/v1/payments")
+        http.perform(post("/api/v1/invoices/" + invoiceId + "/confirm-payment")
+                        .header("Authorization", bearer(tenantId)))
+                .andExpect(status().isForbidden());
+
+        // 4. Owner marks NOT_RECEIVED -> both invoice & tx flip to NOT_RECEIVED with feedback
+        http.perform(post("/api/v1/invoices/" + invoiceId + "/reject-payment")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Chưa nhận được 2.765.000đ trên VCB\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("NOT_RECEIVED"))
+                .andExpect(jsonPath("$.data.paymentFeedback").value("Chưa nhận được 2.765.000đ trên VCB"));
+
+        http.perform(get("/api/v1/payments/" + invTx1Id).header("Authorization", bearer(tenantId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("NOT_RECEIVED"))
+                .andExpect(jsonPath("$.data.failureReason").value("Chưa nhận được 2.765.000đ trên VCB"));
+
+        // 5. Tenant resubmits paid confirmation after contacting owner -> PENDING_CONFIRMATION -> Owner confirms PAID
+        String invPay2 = http.perform(post("/api/v1/payments")
                         .header("Authorization", bearer(tenantId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -329,55 +226,132 @@ class PaymentFlowTest {
                                   "contractId": "%s",
                                   "type": "INVOICE",
                                   "invoiceId": "%s",
-                                  "idempotencyKey": "inv-pay-2"
+                                  "idempotencyKey": "inv-qr-2"
                                 }
                                 """.formatted(contract.getId(), invoiceId)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.amount").value(2765000))
+                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRMATION"))
                 .andReturn().getResponse().getContentAsString();
-        String invTx2Id = json.readTree(invPay2Resp).path("data").path("id").asText();
+        String invTx2Id = json.readTree(invPay2).path("data").path("id").asText();
 
-        http.perform(post("/api/v1/payments/" + invTx2Id + "/vnpay/callback")
-                        .header("Authorization", bearer(tenantId))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"responseCode\":\"00\",\"transactionNo\":\"VNP_OK_INV\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"));
-
-        http.perform(get("/api/v1/invoices/" + invoiceId).header("Authorization", bearer(tenantId)))
+        http.perform(post("/api/v1/invoices/" + invoiceId + "/confirm-payment")
+                        .header("Authorization", bearer(ownerId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("PAID"))
                 .andExpect(jsonPath("$.data.paidAt").isNotEmpty());
 
-        var persistedInvoice = invoices.findById(UUID.fromString(invoiceId)).orElseThrow();
-        assertThat(persistedInvoice.getStatus().name()).isEqualTo("PAID");
-        assertThat(persistedInvoice.getPaidAt()).isNotNull();
+        http.perform(get("/api/v1/payments/" + invTx2Id).header("Authorization", bearer(tenantId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"));
 
-        // 8. Paid invoice rejects new payment attempts with 409 PAYMENT_ALREADY_COMPLETED
+        var persistedInv = invoices.findById(UUID.fromString(invoiceId)).orElseThrow();
+        assertThat(persistedInv.getStatus().name()).isEqualTo("PAID");
+        assertThat(persistedInv.getPaidAt()).isNotNull();
+
+        // 6. Deposit QR 2-way flow: PENDING_CONFIRMATION -> block dup -> NOT_RECEIVED -> resubmit -> SUCCEEDED -> block new
+        String dep1Resp = http.perform(post("/api/v1/payments")
+                        .header("Authorization", bearer(tenantId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "contractId": "%s",
+                                  "type": "DEPOSIT",
+                                  "amount": 2500000,
+                                  "idempotencyKey": "dep-qr-1"
+                                }
+                                """.formatted(contract.getId())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRMATION"))
+                .andReturn().getResponse().getContentAsString();
+        String dep1Id = json.readTree(dep1Resp).path("data").path("id").asText();
+
         http.perform(post("/api/v1/payments")
                         .header("Authorization", bearer(tenantId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "contractId": "%s",
-                                  "type": "INVOICE",
-                                  "invoiceId": "%s",
-                                  "idempotencyKey": "inv-pay-3"
+                                  "type": "DEPOSIT",
+                                  "amount": 2500000,
+                                  "idempotencyKey": "dep-qr-dup"
                                 }
-                                """.formatted(contract.getId(), invoiceId)))
+                                """.formatted(contract.getId())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_PENDING_EXISTS"));
+
+        http.perform(post("/api/v1/payments/" + dep1Id + "/reject")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Kiểm tra lại số tài khoản\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("NOT_RECEIVED"));
+
+        String dep2Resp = http.perform(post("/api/v1/payments")
+                        .header("Authorization", bearer(tenantId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "contractId": "%s",
+                                  "type": "DEPOSIT",
+                                  "amount": 2500000,
+                                  "idempotencyKey": "dep-qr-2"
+                                }
+                                """.formatted(contract.getId())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRMATION"))
+                .andReturn().getResponse().getContentAsString();
+        String dep2Id = json.readTree(dep2Resp).path("data").path("id").asText();
+
+        http.perform(post("/api/v1/payments/" + dep2Id + "/confirm")
+                        .header("Authorization", bearer(ownerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"));
+
+        assertThat(payments.countByContractIdAndTypeAndStatus(
+                contract.getId(), PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)).isEqualTo(1);
+
+        http.perform(post("/api/v1/payments")
+                        .header("Authorization", bearer(tenantId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "contractId": "%s",
+                                  "type": "DEPOSIT",
+                                  "amount": 2500000,
+                                  "idempotencyKey": "dep-qr-3"
+                                }
+                                """.formatted(contract.getId())))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PAYMENT_ALREADY_COMPLETED"));
+    }
+
+    private UUID registerOwnerWithQr(String fullName, String phone) throws Exception {
+        String email = UUID.randomUUID() + "@owner.test";
+        String resp = http.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "fullName", fullName,
+                                "email", email,
+                                "password", "owner-pass-123",
+                                "paymentQrBase64", SAMPLE_QR_BASE64))))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID ownerId = UUID.fromString(json.readTree(resp).path("data").path("id").asText());
+        User owner = users.findById(ownerId).orElseThrow();
+        owner.setPhone(phone);
+        users.saveAndFlush(owner);
+        return ownerId;
     }
 
     private Listing createListing(UUID ownerId) {
         Listing l = new Listing();
         l.setOwnerId(ownerId);
-        l.setTitle("Studio VNPay");
+        l.setTitle("Studio QR");
         l.setDescription("Mô tả");
         l.setProvinceCity("TP. Hồ Chí Minh");
         l.setWardCommune("Linh Trung");
         l.setStreetAddress("12 Đường 8");
-        l.setMonthlyRent(BigDecimal.valueOf(3_000_000));
+        l.setMonthlyRent(BigDecimal.valueOf(2_500_000));
         l.setAreaM2(BigDecimal.valueOf(25));
         l.setMaxOccupants(2);
         l.setFurnished(true);

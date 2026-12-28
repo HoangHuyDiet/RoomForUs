@@ -22,7 +22,7 @@ public class PaymentTransaction extends AuditEntity {
     }
 
     public enum Status {
-        PENDING, SUCCEEDED, FAILED
+        PENDING_CONFIRMATION, SUCCEEDED, NOT_RECEIVED
     }
 
     @Column(nullable = false)
@@ -39,6 +39,8 @@ public class PaymentTransaction extends AuditEntity {
     @Column(nullable = false)
     private UUID listingId;
 
+    private UUID paymentQrId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private Type type;
@@ -50,11 +52,11 @@ public class PaymentTransaction extends AuditEntity {
     private String description;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
-    private Status status = Status.PENDING;
+    @Column(nullable = false, length = 32)
+    private Status status = Status.PENDING_CONFIRMATION;
 
     @Column(nullable = false, length = 32)
-    private String provider = "VNPAY_SANDBOX";
+    private String provider = "BANK_QR";
 
     @Column(nullable = false, length = 100)
     private String idempotencyKey;
@@ -62,14 +64,8 @@ public class PaymentTransaction extends AuditEntity {
     @Column(nullable = false, length = 64, unique = true)
     private String providerRef;
 
-    @Column(nullable = false, columnDefinition = "text")
+    @Column(columnDefinition = "text")
     private String paymentUrl;
-
-    @Column(length = 64)
-    private String vnpTransactionNo;
-
-    @Column(length = 16)
-    private String vnpResponseCode;
 
     @Column(length = 255)
     private String failureReason;
