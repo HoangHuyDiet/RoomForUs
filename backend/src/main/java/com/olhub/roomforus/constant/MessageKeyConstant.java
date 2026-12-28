@@ -33,6 +33,12 @@ public final class MessageKeyConstant {
     public static final String VIEWING_FORBIDDEN_OWNER_ACTION = "viewing.forbidden-owner-action";
     public static final String VIEWING_INVALID_STATUS = "viewing.invalid-status";
     public static final String LISTING_NOT_OPEN = "viewing.listing-not-open";
+    public static final String CHAT_LOADED = "chat.loaded";
+    public static final String CHAT_MESSAGE_SENT = "chat.message-sent";
+    public static final String CHAT_CONTACT_UPDATED = "chat.contact-updated";
+    public static final String CHAT_NOT_ACCEPTED = "chat.not-accepted";
+    public static final String CHAT_FORBIDDEN = "chat.forbidden";
+    public static final String CHAT_OWNER_PHONE_MISSING = "chat.owner-phone-missing";
 
     private MessageKeyConstant() {
     }
