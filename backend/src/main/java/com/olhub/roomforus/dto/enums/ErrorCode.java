@@ -33,7 +33,9 @@ public enum ErrorCode {
     LISTING_NOT_OPEN(MessageKeyConstant.LISTING_NOT_OPEN, HttpStatus.CONFLICT),
     RESET_CODE_INVALID(MessageKeyConstant.RESET_CODE_INVALID, HttpStatus.BAD_REQUEST),
     RESET_CODE_EXPIRED(MessageKeyConstant.RESET_CODE_EXPIRED, HttpStatus.BAD_REQUEST),
-    MAIL_DELIVERY_FAILED(MessageKeyConstant.MAIL_DELIVERY_FAILED, HttpStatus.SERVICE_UNAVAILABLE);
+    MAIL_DELIVERY_FAILED(MessageKeyConstant.MAIL_DELIVERY_FAILED, HttpStatus.SERVICE_UNAVAILABLE),
+    CHAT_NOT_ACCEPTED(MessageKeyConstant.CHAT_NOT_ACCEPTED, HttpStatus.CONFLICT),
+    CHAT_OWNER_PHONE_MISSING(MessageKeyConstant.CHAT_OWNER_PHONE_MISSING, HttpStatus.BAD_REQUEST);
 
     private final String messageKey;
     private final HttpStatus status;
