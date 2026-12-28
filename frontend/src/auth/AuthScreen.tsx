@@ -555,6 +555,58 @@ export default function AuthScreen({
     );
   }
 
+  if (session && passwordChange) {
+    return (
+      <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <Pressable accessibilityRole="button" accessibilityLabel="Quay lại tài khoản" onPress={() => setPasswordChange(null)} style={styles.backLink}>
+            <Text style={styles.backText}>‹  Tài khoản</Text>
+          </Pressable>
+          <Text style={styles.eyebrow}>HỒ SƠ VÀ BẢO MẬT</Text>
+          <Text accessibilityRole="header" style={styles.title}>Đổi mật khẩu</Text>
+          <Text style={styles.description}>Xác minh email trước khi lưu mật khẩu mới.</Text>
+          {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+          {notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
+          <View style={styles.passwordCard}>
+            <View style={styles.passwordCardTop}>
+              <View style={styles.passwordIcon}><Icon name="key" size={20} /></View>
+              <View style={styles.passwordCardCopy}>
+                <Text style={styles.passwordTitle}>Bảo vệ tài khoản</Text>
+                <Text style={styles.passwordHint}>Mã xác thực chỉ dùng một lần và gửi đến email của bạn.</Text>
+              </View>
+            </View>
+            <View style={styles.passwordStep}>
+              <Text style={styles.stepNumber}>1</Text>
+              <View style={styles.passwordCardCopy}>
+                <Text style={styles.stepTitle}>Gửi mã xác thực</Text>
+                <Text style={styles.passwordHint}>{session.user.email}</Text>
+              </View>
+            </View>
+            <PrimaryAction label={passwordChange.codeSent ? 'Gửi lại mã' : 'Gửi mã xác thực'} busy={busy} onPress={requestPasswordChangeCode} />
+            {passwordChange.codeSent ? (
+              <>
+                <View style={[styles.passwordStep, styles.secondStep]}>
+                  <Text style={styles.stepNumber}>2</Text>
+                  <Text style={styles.stepTitle}>Nhập mã và mật khẩu mới</Text>
+                </View>
+                <Field label="Mã xác thực" placeholder="Nhập mã 6 chữ số" value={passwordChange.code}
+                  onChangeText={code => setPasswordChange({ ...passwordChange, code })}
+                  keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy} />
+                <Field label="Mật khẩu mới" placeholder="Ít nhất 8 ký tự" value={passwordChange.next}
+                  onChangeText={next => setPasswordChange({ ...passwordChange, next })}
+                  secureTextEntry autoCapitalize="none" autoComplete="new-password" editable={!busy} />
+                <Field label="Nhập lại mật khẩu mới" placeholder="Xác nhận mật khẩu" value={passwordChange.repeat}
+                  onChangeText={repeat => setPasswordChange({ ...passwordChange, repeat })}
+                  secureTextEntry autoCapitalize="none" editable={!busy} />
+                <PrimaryAction label="Lưu mật khẩu mới" busy={busy} onPress={savePassword} />
+              </>
+            ) : null}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -598,26 +650,8 @@ export default function AuthScreen({
               <PrimaryAction label="Lưu số điện thoại" busy={busy} onPress={savePhone} />
             ) : null}
             <AccountLink icon="user" label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
-            {passwordChange ? (
-              <>
-                <Text style={styles.description}>Mã xác thực sẽ được gửi đến {session.user.email}.</Text>
-                <PrimaryAction label={passwordChange.codeSent ? 'Gửi lại mã xác thực' : 'Gửi mã xác thực'} busy={busy} onPress={requestPasswordChangeCode} />
-                {passwordChange.codeSent ? <Field label="Mã xác thực 6 chữ số" value={passwordChange.code}
-                  onChangeText={code => setPasswordChange({ ...passwordChange, code })}
-                  keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy} /> : null}
-                <Field label="Mật khẩu mới" value={passwordChange.next}
-                  onChangeText={next => setPasswordChange({ ...passwordChange, next })}
-                  secureTextEntry autoCapitalize="none" autoComplete="new-password" editable={!busy} />
-                <Field label="Xác nhận mật khẩu mới" value={passwordChange.repeat}
-                  onChangeText={repeat => setPasswordChange({ ...passwordChange, repeat })}
-                  secureTextEntry autoCapitalize="none" editable={!busy} />
-                <PrimaryAction label="Lưu mật khẩu mới" busy={busy} onPress={savePassword} />
-                <PrimaryAction label="Hủy đổi mật khẩu" busy={busy} onPress={() => setPasswordChange(null)} />
-              </>
-            ) : (
-                <AccountLink icon="key" label="Đổi mật khẩu" busy={busy}
-                onPress={() => setPasswordChange({ code: '', next: '', repeat: '', codeSent: false })} />
-            )}
+            <AccountLink icon="key" label="Đổi mật khẩu" busy={busy}
+              onPress={() => setPasswordChange({ code: '', next: '', repeat: '', codeSent: false })} />
             <Text style={styles.section}>Hoạt động của tôi</Text>
             <AccountLink icon="date" label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
             <AccountLink icon="doc" label="Hợp đồng của tôi" busy={busy} onPress={() => setShowRentals(true)} />
@@ -877,6 +911,20 @@ const styles = StyleSheet.create({
   identity:{flex:1},
   avatar:{height:54,width:54,borderRadius:27,backgroundColor:colors.greenSoft,justifyContent:'center',alignItems:'center'},
   section:{fontWeight:'700',fontSize:17,color:colors.ink,marginTop:16,marginBottom:12},
+  backLink:{paddingVertical:8,marginBottom:18},
+  backText:{fontSize:15,fontWeight:'700',color:colors.green},
+  passwordCard:{backgroundColor:colors.greenSoft,borderRadius:18,borderWidth:1,borderColor:colors.line,padding:16,marginTop:8,marginBottom:18},
+  passwordCardTop:{flexDirection:'row',alignItems:'center',gap:12,marginBottom:18},
+  passwordIcon:{width:42,height:42,borderRadius:14,backgroundColor:colors.white,alignItems:'center',justifyContent:'center'},
+  passwordCardCopy:{flex:1},
+  passwordTitle:{fontSize:18,fontWeight:'800',color:colors.ink},
+  passwordHint:{fontSize:13,color:colors.muted,lineHeight:19,marginTop:3},
+  passwordStep:{flexDirection:'row',alignItems:'center',gap:10,marginBottom:12},
+  secondStep:{marginTop:20},
+  stepNumber:{width:25,height:25,borderRadius:13,overflow:'hidden',textAlign:'center',textAlignVertical:'center',backgroundColor:colors.green,color:colors.white,fontWeight:'800',fontSize:13},
+  stepTitle:{fontSize:14,fontWeight:'700',color:colors.ink},
+  passwordCancel:{minHeight:42,alignItems:'center',justifyContent:'center',marginTop:8},
+  passwordCancelText:{fontSize:14,fontWeight:'700',color:colors.muted},
   menuItem:{backgroundColor:colors.white,borderWidth:1,borderColor:colors.line,borderRadius:12,flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:14,minHeight:52,marginBottom:8},
   menuText:{flex:1,color:colors.ink,fontWeight:'600',fontSize:15},
   logout:{backgroundColor:'#FCEAE7',borderRadius:12,marginTop:20},
