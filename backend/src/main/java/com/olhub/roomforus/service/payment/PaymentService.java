@@ -1,23 +1,27 @@
 package com.olhub.roomforus.service.payment;
 
 import com.olhub.roomforus.dto.request.CreatePaymentRequest;
+import com.olhub.roomforus.dto.response.ContractPaymentQrResponse;
+import com.olhub.roomforus.dto.response.InvoiceResponse;
 import com.olhub.roomforus.dto.response.PaymentTransactionResponse;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 public interface PaymentService {
 
     record CreateResult(PaymentTransactionResponse transaction, boolean created) {}
 
-    record VnpayIpnResult(String rspCode, String message, PaymentTransactionResponse transaction) {}
+    ContractPaymentQrResponse getContractQrInfo(UUID actorId, UUID contractId);
 
-    CreateResult create(UUID payerId, CreatePaymentRequest input, String clientIp);
+    CreateResult create(UUID payerId, CreatePaymentRequest input);
 
-    VnpayIpnResult handleVnpayCallback(Map<String, String> vnpParams);
+    PaymentTransactionResponse confirm(UUID ownerId, UUID transactionId);
 
-    PaymentTransactionResponse simulateSandboxCallback(
-            UUID payerId, UUID transactionId, String responseCode, String transactionNo);
+    PaymentTransactionResponse reject(UUID ownerId, UUID transactionId, String note);
+
+    InvoiceResponse confirmInvoice(UUID ownerId, UUID invoiceId);
+
+    InvoiceResponse rejectInvoice(UUID ownerId, UUID invoiceId, String note);
 
     List<PaymentTransactionResponse> listMine(UUID userId);
 

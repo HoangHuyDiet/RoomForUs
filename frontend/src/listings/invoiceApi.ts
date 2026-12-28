@@ -1,6 +1,10 @@
 import { request } from '../api/client';
 
-export type InvoiceStatus = 'UNPAID' | 'PAID';
+export type InvoiceStatus =
+  | 'UNPAID'
+  | 'PENDING_CONFIRMATION'
+  | 'PAID'
+  | 'NOT_RECEIVED';
 
 export type Invoice = {
   id: string;
@@ -9,6 +13,8 @@ export type Invoice = {
   listingTitle?: string | null;
   tenantId?: string | null;
   tenantName?: string | null;
+  ownerName?: string | null;
+  ownerPhone?: string | null;
   billingMonth: string;
   roomRent: number;
   electricStart: number;
@@ -25,6 +31,10 @@ export type Invoice = {
   dueDate?: string | null;
   note?: string | null;
   status: InvoiceStatus;
+  paymentQrUrl?: string | null;
+  paymentReportedAt?: string | null;
+  paymentRejectedAt?: string | null;
+  paymentFeedback?: string | null;
   paidAt?: string | null;
   createdAt: string;
 };
@@ -63,5 +73,19 @@ export const invoiceApi = {
   detail: (token: string, invoiceId: string) =>
     request<Invoice>('/invoices/' + invoiceId, {
       headers: { Authorization: 'Bearer ' + token },
+    }),
+  confirmPayment: (token: string, invoiceId: string) =>
+    request<Invoice>('/invoices/' + invoiceId + '/confirm-payment', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  rejectPayment: (token: string, invoiceId: string, note?: string) =>
+    request<Invoice>('/invoices/' + invoiceId + '/reject-payment', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ note: note || undefined }),
     }),
 };

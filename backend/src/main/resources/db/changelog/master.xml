@@ -20,4 +20,5 @@
     <include file="changes/20261226-0900-create-invoices.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261226-1400-create-payment-transactions.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261226-2200-payment-guards-and-invoice-fk.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261229-1000-qr-payment-and-confirmation.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

@@ -307,7 +307,7 @@ function RentalList({
             <ActionButton label="Xem hóa đơn" secondary onPress={() => setInvoiceRental(item)} />
             {item.active ? (
               <ActionButton
-                label="Thanh toán & Đặt cọc (VNPay)"
+                label="Thanh toán & Đặt cọc (QR)"
                 onPress={() => setPaymentTarget({ rental: item })}
               />
             ) : null}

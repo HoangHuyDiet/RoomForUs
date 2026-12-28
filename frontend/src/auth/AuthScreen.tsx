@@ -3,6 +3,7 @@ import { colors } from '../ui/colors';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import type { TextInputProps } from 'react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { authApi, AuthApiError } from './api';
 import { authSessionStorage } from './sessionStorage';
 import type { User } from './api';
@@ -102,6 +104,7 @@ export default function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [registerQr, setRegisterQr] = useState<{ uri: string; base64: string } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -206,6 +209,7 @@ export default function AuthScreen({
     setPassword('');
     setConfirmation('');
     setShowPassword(false);
+    setRegisterQr(null);
     setError('');
     setNotice('');
   }
@@ -217,6 +221,7 @@ export default function AuthScreen({
     setPassword('');
     setConfirmation('');
     setShowPassword(false);
+    setRegisterQr(null);
     setError('');
     setNotice('');
   }
@@ -325,7 +330,12 @@ export default function AuthScreen({
     try {
       const credentials = { email: trimmedEmail, password };
       if (registering) {
-        await authApi.register({ ...credentials, fullName: fullName.trim() });
+        await authApi.register({
+          ...credentials,
+          fullName: fullName.trim(),
+          paymentQrBase64: registerQr?.base64,
+        });
+        setRegisterQr(null);
         changeMode(false);
         setNotice('Tạo tài khoản thành công. Bạn có thể đăng nhập ngay.');
       } else {
@@ -446,6 +456,95 @@ export default function AuthScreen({
     }
   }
 
+  async function pickRegisterQr() {
+    if (inFlight.current) return;
+    setError('');
+    try {
+      const picked = await launchImageLibrary({
+        mediaType: 'photo',
+        selectionLimit: 1,
+        includeBase64: true,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        quality: 0.9,
+      });
+      if (picked.didCancel) return;
+      const asset = picked.assets?.[0];
+      if (!asset?.uri || !asset.base64) {
+        setError('Không đọc được ảnh mã QR. Vui lòng chọn ảnh PNG hoặc JPEG hợp lệ.');
+        return;
+      }
+      setRegisterQr({ uri: asset.uri, base64: asset.base64 });
+    } catch {
+      setError('Không mở được thư viện ảnh.');
+    }
+  }
+
+  async function uploadProfileQr() {
+    if (!session || inFlight.current) return;
+    setError('');
+    setNotice('');
+    try {
+      const picked = await launchImageLibrary({
+        mediaType: 'photo',
+        selectionLimit: 1,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        quality: 0.9,
+      });
+      if (picked.didCancel) return;
+      const asset = picked.assets?.[0];
+      if (!asset?.uri) {
+        setError('Không đọc được ảnh mã QR. Vui lòng chọn ảnh PNG hoặc JPEG hợp lệ.');
+        return;
+      }
+      inFlight.current = true;
+      setBusy(true);
+      const updated = await authApi.uploadPaymentQr(session.token, {
+        uri: asset.uri,
+        type: asset.type || 'image/jpeg',
+        name: asset.fileName || 'payment-qr.jpg',
+      });
+      if (!mounted.current) return;
+      setSession({ token: session.token, user: updated });
+      setNotice('Đã cập nhật mã QR nhận tiền.');
+    } catch (failure) {
+      if (!mounted.current) return;
+      if (failure instanceof AuthApiError && failure.status === 401) {
+        expireSession();
+      } else {
+        setError(failure instanceof Error ? failure.message : 'Không tải lên được mã QR.');
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function deleteProfileQr() {
+    if (!session || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await authApi.removePaymentQr(session.token);
+      if (!mounted.current) return;
+      setSession({ token: session.token, user: updated });
+      setNotice('Đã xóa mã QR nhận tiền.');
+    } catch (failure) {
+      if (!mounted.current) return;
+      if (failure instanceof AuthApiError && failure.status === 401) {
+        expireSession();
+      } else {
+        setError(failure instanceof Error ? failure.message : 'Không xóa được mã QR.');
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
   function signOut() {
     clearSession();
     setEmail('');
@@ -519,6 +618,7 @@ export default function AuthScreen({
       <PaymentHistoryScreen
         key={session.token}
         token={session.token}
+        currentUserId={session.user.id}
         onBack={() => setShowPayments(false)}
         onExpired={expireSession}
       />
@@ -649,6 +749,54 @@ export default function AuthScreen({
             {phoneDraft !== null ? (
               <PrimaryAction label="Lưu số điện thoại" busy={busy} onPress={savePhone} />
             ) : null}
+            <View style={styles.qrCard}>
+              <Text style={styles.label}>Mã QR nhận tiền (dành cho chủ phòng)</Text>
+              {session.user.paymentQrUrl ? (
+                <>
+                  <Image
+                    accessibilityLabel="Mã QR nhận tiền của tài khoản"
+                    source={{ uri: session.user.paymentQrUrl }}
+                    style={styles.qrPreview}
+                    resizeMode="contain"
+                  />
+                  <View style={styles.qrActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Đổi mã QR nhận tiền"
+                      disabled={busy}
+                      onPress={uploadProfileQr}
+                      style={[styles.restorePrimary, busy && styles.disabled]}
+                    >
+                      <Text style={styles.restorePrimaryText}>Đổi mã QR</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Xóa mã QR nhận tiền"
+                      disabled={busy}
+                      onPress={deleteProfileQr}
+                      style={[styles.restoreSecondary, busy && styles.disabled]}
+                    >
+                      <Text style={styles.link}>Xóa QR</Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.qrHint}>
+                    Tải ảnh mã QR ngân hàng để tự động đính kèm khi tạo hóa đơn và nhận đặt cọc.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Tải mã QR nhận tiền"
+                    disabled={busy}
+                    onPress={uploadProfileQr}
+                    style={[styles.restorePrimary, busy && styles.disabled]}
+                  >
+                    <Text style={styles.restorePrimaryText}>Tải mã QR nhận tiền</Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
             <AccountLink icon="user" label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
             <AccountLink icon="key" label="Đổi mật khẩu" busy={busy}
               onPress={() => setPasswordChange({ code: '', next: '', repeat: '', codeSent: false })} />
@@ -840,16 +988,66 @@ export default function AuthScreen({
               editable={!busy}
             />
             {registering ? (
-              <Field
-                label="Nhập lại mật khẩu"
-                placeholder="Xác nhận mật khẩu"
-                value={confirmation}
-                onChangeText={setConfirmation}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                autoComplete="new-password"
-                editable={!busy}
-              />
+              <>
+                <Field
+                  label="Nhập lại mật khẩu"
+                  placeholder="Xác nhận mật khẩu"
+                  value={confirmation}
+                  onChangeText={setConfirmation}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoComplete="new-password"
+                  editable={!busy}
+                />
+                <View style={styles.qrCard}>
+                  <Text style={styles.label}>Mã QR nhận tiền (tùy chọn cho chủ phòng)</Text>
+                  {registerQr ? (
+                    <>
+                      <Image
+                        accessibilityLabel="Xem trước mã QR đăng ký"
+                        source={{ uri: registerQr.uri }}
+                        style={styles.qrPreview}
+                        resizeMode="contain"
+                      />
+                      <View style={styles.qrActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Chọn lại ảnh mã QR"
+                          disabled={busy}
+                          onPress={pickRegisterQr}
+                          style={styles.restoreSecondary}
+                        >
+                          <Text style={styles.link}>Chọn lại</Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Xóa ảnh mã QR đã chọn"
+                          disabled={busy}
+                          onPress={() => setRegisterQr(null)}
+                          style={styles.restoreSecondary}
+                        >
+                          <Text style={styles.link}>Bỏ chọn</Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.qrHint}>
+                        Nếu bạn là người cho thuê phòng, có thể tải sẵn mã QR ngân hàng ngay từ lúc tạo tài khoản.
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Chọn ảnh mã QR"
+                        disabled={busy}
+                        onPress={pickRegisterQr}
+                        style={styles.restoreSecondary}
+                      >
+                        <Text style={styles.link}>Chọn ảnh mã QR</Text>
+                      </Pressable>
+                    </>
+                  )}
+                </View>
+              </>
             ) : null}
             <Pressable
               accessibilityRole="button"
@@ -1067,5 +1265,29 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  qrCard: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+    gap: 10,
+  },
+  qrHint: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  qrPreview: {
+    width: '100%',
+    height: 180,
+    borderRadius: 10,
+    backgroundColor: colors.paper,
+  },
+  qrActions: {
+    flexDirection: 'row',
+    gap: 10,
   },
 });
