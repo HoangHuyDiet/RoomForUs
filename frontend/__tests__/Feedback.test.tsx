@@ -159,17 +159,28 @@ it('allows retry after the next batch fails without claiming the queue is empty'
   expect(texts()).toContain('Không có báo cáo chờ xử lý');
 });
 
-it('opens the queue for the reviewer and removes a decided report', async () => {
-  api.mockResolvedValueOnce({ reviewer: true }).mockResolvedValueOnce([])
-    .mockResolvedValueOnce([{ ...incident, title: 'Room', listingId: 'l', reason: 'SCAM' }])
+it('removes a decided report from the queue and checks the next batch', async () => {
+  api.mockResolvedValueOnce([{ ...incident, title: 'Room', listingId: 'l', reason: 'SCAM' }])
     .mockResolvedValueOnce({ status: 'DISMISSED' }).mockResolvedValueOnce([]);
-  await render(<OwnerVerificationScreen {...session} />);
-  await tap('Duyệt báo cáo tin');
+  await render(<ReportQueue {...session} />);
   expect(texts()).toContain('Nghi lừa đảo');
   await tap('Bác báo cáo');
   expect(api).toHaveBeenCalledWith('/listing-reports/i',
     expect.objectContaining({ method: 'PATCH', body: '{"status":"DISMISSED"}' }));
   expect(texts()).toContain('Không có báo cáo chờ xử lý');
+});
+
+it('reloads the owner verification decision from Admin Web without loading moderation data', async () => {
+  api.mockResolvedValueOnce({ status: 'PENDING', reviewer: false })
+    .mockResolvedValueOnce({ status: 'VERIFIED', reviewer: false });
+  await render(<OwnerVerificationScreen {...session} />);
+  expect(texts()).toContain('Đang chờ admin duyệt');
+  await tap('Tải lại trạng thái');
+  expect(texts()).toContain('Đã xác minh');
+  expect(button('Duyệt báo cáo tin')).toBeUndefined();
+  expect(api.mock.calls.map(([path]) => path)).toEqual([
+    '/me/owner-verification', '/me/owner-verification',
+  ]);
 });
 
 it('hides the moderation queue for a verified owner', async () => {

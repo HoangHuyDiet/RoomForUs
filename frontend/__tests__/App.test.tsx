@@ -13,6 +13,32 @@ jest.mock('react-native-image-picker', () => ({
 
 const fetchMock = jest.fn();
 const originalFetch = globalThis.fetch;
+const originalXHR = globalThis.XMLHttpRequest;
+
+// Multipart uploads use XHR on Android. Keep the same scripted response order
+// and request assertions as the JSON calls that surround each upload.
+class UploadRequest {
+  private method = '';
+  private url = '';
+  private headers: Record<string, string> = {};
+  status = 0;
+  responseText = '';
+  onload?: () => void;
+
+  open(method: string, url: string) {
+    this.method = method;
+    this.url = url;
+  }
+  setRequestHeader(key: string, value: string) {
+    this.headers[key] = value;
+  }
+  async send(body: FormData) {
+    const res = await fetchMock(this.url, { method: this.method, headers: this.headers, body });
+    this.status = res.status;
+    this.responseText = JSON.stringify(await res.json());
+    this.onload?.();
+  }
+}
 const user = {
   id: '018fe111-2222-7333-8444-555555555555',
   fullName: 'Anna',
@@ -50,6 +76,7 @@ beforeEach(async () => {
   await authSessionStorage.clear();
   fetchMock.mockReset();
   globalThis.fetch = fetchMock;
+  globalThis.XMLHttpRequest = UploadRequest as unknown as typeof XMLHttpRequest;
   await ReactTestRenderer.act(async () => {
     view = ReactTestRenderer.create(<AuthScreen />);
   });
@@ -58,6 +85,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await ReactTestRenderer.act(() => view.unmount());
   globalThis.fetch = originalFetch;
+  globalThis.XMLHttpRequest = originalXHR;
 });
 
 async function openStoredAccount() {
