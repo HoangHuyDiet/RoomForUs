@@ -18,6 +18,7 @@ export type PaymentTransaction = {
   provider: string;
   idempotencyKey: string;
   providerRef: string;
+  simulationEnabled?: boolean;
   paymentUrl: string;
   vnpTransactionNo?: string | null;
   vnpResponseCode?: string | null;

@@ -8,6 +8,13 @@
 - Khi `roommateOnly=true`, tin phải còn ít nhất `occupants` chỗ (mặc định 1). Nếu tắt, bộ lọc số người xét sức chứa tối đa.
 - Form Tin của tôi gửi `"maxOccupants":4,"roommateWanted":true,"availableSpots":1` cho phòng tối đa 4 người còn 1 chỗ. Nhóm 1 người thấy tin này khi tìm ở ghép, nhóm 2 người bị loại.
 - Dùng trực tiếp cột `available_spots` của #21. Giá trị NULL biểu thị tin không tìm người ở ghép. Tin có sẵn từ #21 không cần cập nhật lại.
+## Vị trí tin phòng (16, 17)
+
+POST và PUT tin nhận cặp số `latitude` (−90 đến 90) và `longitude` (−180 đến 180).
+Ví dụ thêm `"latitude":20.978,"longitude":105.789` vào tin. Vị trí được công khai khi đăng tin.
+Khi sửa tin, bỏ cả hai trường sẽ giữ vị trí cũ. Gửi `"clearLocation":true` và bỏ hai tọa độ để gỡ ghim.
+Danh sách, chi tiết và Tin của tôi trả lại cặp tọa độ. Tin cũ chưa ghim vẫn tìm được.
+Ứng dụng lọc khoảng cách trên thiết bị từ toàn bộ kết quả công khai hiện có. API không cần vị trí của người tìm.
 
 Backend dùng Java 21, Maven Wrapper, Spring Boot 3.3 và PostgreSQL. Đặt JDK 21 cho module Maven trong IntelliJ hoặc đặt `JAVA_HOME` trỏ đến JDK 21 trước khi chạy lệnh.
 
@@ -77,3 +84,19 @@ Liquibase tạo bảng khi khởi động. Các đường dẫn sau dùng tiền
 Hai API duyệt báo cáo dùng cùng tài khoản với duyệt xác minh chủ nhà. Đặt `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của tài khoản được nhóm giao quyền trước khi khởi động backend. Nếu để trống, không tài khoản nào được xem hoặc cập nhật hàng chờ. Chủ nhà đã xác minh không tự có quyền duyệt.
 
 Chạy `mvn -Dtest=FeedbackFlowTest test` với PostgreSQL kiểm thử riêng. Test có ghi dữ liệu để kiểm tra hai yêu cầu đồng thời và dọn các bản ghi sau từng ca.
+
+## Thanh toán VNPay và mô phỏng cục bộ
+
+Mặc định `VNPAY_SIMULATION_ENABLED=false`. Backend không đăng ký `POST /api/v1/payments/{id}/vnpay/callback` và ứng dụng ẩn các nút mô phỏng. IPN và đường dẫn trả về của VNPay vẫn kiểm tra chữ ký trước khi xử lý giao dịch.
+
+Khi kết nối VNPay, cấu hình `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_PAY_URL` và `VNPAY_RETURN_URL` đúng môi trường. Không lưu khóa trong Git. Nếu thiếu khóa, backend vẫn khởi động nhưng từ chối callback và trả HTTP 503 khi cần ký URL thanh toán mới.
+
+Chỉ dùng mô phỏng trên máy cá nhân với dữ liệu thử. Trong một cửa sổ PowerShell riêng, sau khi cấu hình database và JWT, chạy từ thư mục `backend`:
+
+```powershell
+$env:VNPAY_HASH_SECRET = [guid]::NewGuid().ToString('N')
+$env:VNPAY_SIMULATION_ENABLED = 'true'
+mvn.cmd spring-boot:run
+```
+
+Khi bật cờ, người trả tiền có thể tự mô phỏng kết quả giao dịch của mình. Không bật trên máy chủ dùng chung hoặc dùng cùng khóa của cổng thanh toán thật. Sau khi thử, dừng backend và đóng cửa sổ PowerShell này.

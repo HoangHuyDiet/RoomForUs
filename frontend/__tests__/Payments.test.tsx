@@ -45,6 +45,7 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
   it('creates PENDING VNPay deposit, opens external URL, resends exact payload and transitions', async () => {
     const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     const pendingTx = {
+      simulationEnabled: true,
       id: 'tx-1',
       payerId: 'tenant-1',
       recipientId: 'owner-1',
@@ -175,6 +176,9 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
         button(tree, 'Mở giao dịch RFU20261226009')!.props.onPress(),
       );
       expect(visibleText(tree)).toContain('2.765.000 đ');
+      expect(button(tree, 'Kiểm tra lại trạng thái')).toBeDefined();
+      expect(button(tree, 'Xác nhận VNPay thành công')).toBeUndefined();
+      expect(button(tree, 'Xác nhận VNPay thất bại')).toBeUndefined();
 
       await act(async () =>
         button(tree, 'Gửi lại yêu cầu (kiểm tra chống trùng)')!.props.onPress(),
@@ -216,6 +220,7 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
       createdAt: '2026-12-26T09:00:00Z',
     };
     const pendingTx = {
+      simulationEnabled: true,
       id: 'tx-inv-12',
       payerId: 'tenant-1',
       recipientId: 'owner-1',
@@ -290,6 +295,7 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
 
   it('displays FAILED state and failure reason when VNPay returns error code 24', async () => {
     const pendingTx = {
+      simulationEnabled: true,
       id: 'tx-2',
       payerId: 'tenant-1',
       recipientId: 'owner-1',

@@ -15,6 +15,8 @@ export type Listing = ListingSummary & {
   ownerVerified?: boolean;
   description: string;
   streetAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   furnished: boolean;
   petsAllowed: boolean;
 };

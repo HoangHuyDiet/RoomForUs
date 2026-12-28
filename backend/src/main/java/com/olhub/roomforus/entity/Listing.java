@@ -34,6 +34,9 @@ public class Listing extends AuditEntity {
     @Column(nullable = false, length = 255)
     private String streetAddress;
 
+    private Double latitude;
+    private Double longitude;
+
     @Column(nullable = false, precision = 14, scale = 0)
     private BigDecimal monthlyRent;
 

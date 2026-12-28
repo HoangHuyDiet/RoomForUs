@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Controls';
 import {
   type ComponentRef,
   useCallback,
@@ -514,6 +515,12 @@ export default function ViewingChatScreen({
         )}
       </ScrollView>
 
+      {chat && !sending && !draft && <View style={styles.suggestions}>
+        {(chat.owner ? ['Bạn đến lúc mấy giờ?', 'Mình sẽ đón bạn.'] : ['Mình sắp đến.', 'Có chỗ gửi xe không?']).map(reply =>
+          <Pressable key={reply} accessibilityRole="button" onPress={() => setDraft(reply)} style={styles.reply}>
+            <Text style={styles.replyText}>{reply}</Text>
+          </Pressable>)}
+      </View>}
       <View
         style={[
           styles.composer,
@@ -544,7 +551,7 @@ export default function ViewingChatScreen({
           {sending ? (
             <ActivityIndicator color={colors.white} size="small" />
           ) : (
-            <Text style={styles.sendText}>Gửi</Text>
+            <Icon name="send" color={colors.white} />
           )}
         </Pressable>
       </View>
@@ -633,6 +640,9 @@ const styles = StyleSheet.create({
   bubbleTextMine: { color: colors.white, fontSize: 14, lineHeight: 20 },
   bubbleTextOther: { color: colors.ink, fontSize: 14, lineHeight: 20 },
   timeText: { color: colors.muted, fontSize: 10 },
+  suggestions:{flexDirection:'row',gap:8,paddingHorizontal:12,flexWrap:'wrap'},
+  reply:{backgroundColor:colors.white,borderRadius:14,paddingHorizontal:12,minHeight:44,justifyContent:'center',borderWidth:1,borderColor:colors.line},
+  replyText:{fontSize:13,color:colors.green,fontWeight:'600'},
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -664,6 +674,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sendText: { color: colors.white, fontWeight: '700', fontSize: 14 },
   disabled: { opacity: 0.55 },
 });

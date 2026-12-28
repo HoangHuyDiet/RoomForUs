@@ -145,7 +145,7 @@ test('keeps the new account when the previous profile responds after a switch', 
 
 test('registers and returns to sign-in without resending the password', async () => {
   fetchMock.mockResolvedValueOnce(response(user, '', 201));
-  await ReactTestRenderer.act(() => button('Đăng ký ngay').props.onPress());
+  await ReactTestRenderer.act(() => button('Chuyển sang Đăng ký').props.onPress());
   await ReactTestRenderer.act(() => {
     field('Họ và tên').props.onChangeText(' Anna ');
     field('Email').props.onChangeText(' anna@example.test ');
@@ -250,6 +250,8 @@ const sourceListing = {
   provinceCity: 'Hà Nội',
   wardCommune: 'Cầu Giấy',
   streetAddress: '8 Đường A',
+  latitude: 21.02,
+  longitude: 105.8,
   monthlyRent: 2200000,
   areaM2: 20.5,
   maxOccupants: 2,
@@ -365,6 +367,8 @@ test('retains changes after a failed copy save and retries as a new draft', asyn
     provinceCity: copy.provinceCity,
     wardCommune: copy.wardCommune,
     streetAddress: copy.streetAddress,
+    latitude: copy.latitude,
+    longitude: copy.longitude,
     monthlyRent: copy.monthlyRent,
     areaM2: copy.areaM2,
     maxOccupants: copy.maxOccupants,

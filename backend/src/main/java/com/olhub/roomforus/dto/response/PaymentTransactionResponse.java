@@ -24,4 +24,5 @@ public record PaymentTransactionResponse(
         String vnpResponseCode,
         String failureReason,
         Instant completedAt,
-        Instant createdAt) {}
+        Instant createdAt,
+        boolean simulationEnabled) {}

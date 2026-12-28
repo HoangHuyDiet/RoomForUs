@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261224-1800-listing-location" author="roomforus">
+        <addColumn tableName="listings">
+            <column name="latitude" type="DOUBLE PRECISION"/>
+            <column name="longitude" type="DOUBLE PRECISION"/>
+        </addColumn>
+        <sql>ALTER TABLE listings ADD CONSTRAINT chk_listings_location CHECK (
+            (latitude IS NULL AND longitude IS NULL) OR
+            (latitude IS NOT NULL AND longitude IS NOT NULL AND
+             latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)
+        )</sql>
+        <rollback>
+            <sql>ALTER TABLE listings DROP CONSTRAINT chk_listings_location</sql>
+            <dropColumn tableName="listings" columnName="longitude"/>
+            <dropColumn tableName="listings" columnName="latitude"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

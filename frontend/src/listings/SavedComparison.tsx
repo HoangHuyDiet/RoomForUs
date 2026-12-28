@@ -1,3 +1,4 @@
+import {Icon} from '../ui/Controls';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -140,7 +141,7 @@ export default function SavedComparison({
           onPress={back}
           style={styles.back}
         >
-          <Text style={styles.arrow}>‹</Text>
+          <Icon name="back" />
         </Pressable>
         <Text accessibilityRole="header" style={styles.title}>
           {detail ? 'Chi tiết phòng' : picking ? 'Chọn phòng để so sánh' : 'So sánh phòng'}
@@ -172,6 +173,7 @@ export default function SavedComparison({
                     <Text style={styles.name} numberOfLines={2}>{item.title}</Text>
                     <Text style={styles.price}>{item.monthlyRent.toLocaleString('vi-VN')} đ/tháng</Text>
                     <Text style={styles.location} numberOfLines={2}>{item.wardCommune}</Text>
+                    {item.roommateWanted && item.availableSpots != null && <Text style={styles.price}>Còn {item.availableSpots} chỗ</Text>}
                   </View>
                   <View style={[styles.badge, checked && styles.checked]}>
                     {checked && <Text style={styles.number}>{position + 1}</Text>}
@@ -220,7 +222,6 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.paper },
   header: { flexDirection: 'row', alignItems: 'center', paddingRight: 16, paddingVertical: 6 },
   back: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  arrow: { fontSize: 32, color: colors.greenDark },
   title: { flex: 1, fontSize: 20, fontWeight: '800', color: colors.ink },
   list: { padding: 16, gap: 12 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.white, padding: 10, borderRadius: 16, borderWidth: 1, borderColor: colors.line },

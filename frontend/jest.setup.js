@@ -1,5 +1,11 @@
 /* global jest */
 
+jest.mock('@maplibre/maplibre-react-native', () => ({
+  Map: 'MapLibreView',
+  Camera: 'MapLibreCamera',
+  LocationManager: { addListener: jest.fn(), removeListener: jest.fn() },
+}));
+
 jest.mock('@react-native-async-storage/async-storage', () => {
   const values = new Map();
 

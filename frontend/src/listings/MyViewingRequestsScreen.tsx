@@ -1,3 +1,5 @@
+import { RoomImage } from './ListingControls';
+import { EmptyPanel } from '../ui/Controls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,14 +16,13 @@ import { ApiError } from '../api/client';
 import { authApi } from '../auth/api';
 import { viewingApi } from './viewingApi';
 import type { ViewingRequest } from './viewingApi';
-import {
-  formatViewingTime,
-  viewingStatusBadgeColors,
-  viewingStatusLabels,
-} from './viewingFormat';
+import { formatViewingTime, viewingStatusBadgeColors, viewingStatusLabels } from './viewingFormat';
 import ViewingChatScreen from './ViewingChatScreen';
 
 type Props = {
+  header?: React.ReactNode;
+  covers?: ReadonlyMap<string, string>;
+  onListing?: (id: string, title: string) => void;
   token: string;
   onBack?: () => void;
   onExpired: () => void;
@@ -56,22 +57,15 @@ function Action({
         disabled && styles.disabled,
       ]}
     >
-      <Text
-        style={
-          danger
-            ? styles.dangerText
-            : plain
-              ? styles.link
-              : styles.buttonText
-        }
-      >
-        {label}
-      </Text>
+      <Text style={danger ? styles.dangerText : plain ? styles.link : styles.buttonText}>{label}</Text>
     </Pressable>
   );
 }
 
 export default function MyViewingRequestsScreen({
+  header,
+  covers,
+  onListing,
   token,
   onBack,
   onExpired,
@@ -112,9 +106,7 @@ export default function MyViewingRequestsScreen({
         try {
           await authApi.me(tokenAtCall);
           if (mounted.current && activeToken.current === tokenAtCall) {
-            setError(
-              'Máy chủ chưa cho phép thao tác này. Vui lòng thử lại sau.',
-            );
+            setError('Máy chủ chưa cho phép thao tác này. Vui lòng thử lại sau.');
           }
         } catch (profileError) {
           if (!mounted.current || activeToken.current !== tokenAtCall) return;
@@ -125,49 +117,31 @@ export default function MyViewingRequestsScreen({
           }
         }
       } else {
-        setError(
-          failure instanceof Error ? failure.message : 'Vui lòng thử lại.',
-        );
+        setError(failure instanceof Error ? failure.message : 'Vui lòng thử lại.');
       }
     },
     [onExpired],
   );
 
-  const fetchPage = useCallback(
-    async (page: number, tokenAtCall: string, seq: number) => {
-      const view = await viewingApi.mine(tokenAtCall, page);
-      if (
-        !mounted.current ||
-        activeToken.current !== tokenAtCall ||
-        requestSeq.current !== seq
-      ) {
-        return;
-      }
-      setItems(previous =>
-        page === 0
-          ? view.items
-          : [
-              ...previous,
-              ...view.items.filter(
-                next => !previous.some(existing => existing.id === next.id),
-              ),
-            ],
-      );
-      setNextPage(view.page + 1 < view.totalPages ? view.page + 1 : null);
-    },
-    [],
-  );
+  const fetchPage = useCallback(async (page: number, tokenAtCall: string, seq: number) => {
+    const view = await viewingApi.mine(tokenAtCall, page);
+    if (!mounted.current || activeToken.current !== tokenAtCall || requestSeq.current !== seq) {
+      return;
+    }
+    setItems(previous =>
+      page === 0
+        ? view.items
+        : [
+            ...previous,
+            ...view.items.filter(next => !previous.some(existing => existing.id === next.id)),
+          ],
+    );
+    setNextPage(view.page + 1 < view.totalPages ? view.page + 1 : null);
+  }, []);
 
   const run = useCallback(
-    async (
-      action: (tokenAtCall: string, seq: number) => Promise<void>,
-      isRefresh = false,
-    ) => {
-      if (
-        !mounted.current ||
-        pending.current ||
-        activeToken.current !== token
-      ) {
+    async (action: (tokenAtCall: string, seq: number) => Promise<void>, isRefresh = false) => {
+      if (!mounted.current || pending.current || activeToken.current !== token) {
         return;
       }
       const tokenAtCall = token;
@@ -181,11 +155,7 @@ export default function MyViewingRequestsScreen({
       } catch (failure) {
         await showError(failure, tokenAtCall);
       } finally {
-        if (
-          mounted.current &&
-          activeToken.current === tokenAtCall &&
-          requestSeq.current === seq
-        ) {
+        if (mounted.current && activeToken.current === tokenAtCall && requestSeq.current === seq) {
           pending.current = false;
           setBusy(false);
           setRefreshing(false);
@@ -201,15 +171,12 @@ export default function MyViewingRequestsScreen({
 
   useEffect(() => {
     if (!onBack || chatRequestId) return;
-    const subscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        if (!pending.current) {
-          onBack();
-        }
-        return true;
-      },
-    );
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!pending.current) {
+        onBack();
+      }
+      return true;
+    });
     return () => subscription.remove();
   }, [chatRequestId, onBack]);
 
@@ -217,23 +184,11 @@ export default function MyViewingRequestsScreen({
     const perform = () =>
       run(async (tokenAtCall, seq) => {
         try {
-          const updated = await viewingApi.updateStatus(
-            tokenAtCall,
-            item.id,
-            'CANCELLED',
-          );
-          if (
-            !mounted.current ||
-            activeToken.current !== tokenAtCall ||
-            requestSeq.current !== seq
-          ) {
+          const updated = await viewingApi.updateStatus(tokenAtCall, item.id, 'CANCELLED');
+          if (!mounted.current || activeToken.current !== tokenAtCall || requestSeq.current !== seq) {
             return;
           }
-          setItems(previous =>
-            previous.map(current =>
-              current.id === updated.id ? updated : current,
-            ),
-          );
+          setItems(previous => previous.map(current => (current.id === updated.id ? updated : current)));
         } catch (failure) {
           if (failure instanceof ApiError && failure.status === 409) {
             if (mounted.current && activeToken.current === tokenAtCall) {
@@ -250,14 +205,10 @@ export default function MyViewingRequestsScreen({
         }
       });
 
-    Alert.alert(
-      'Hủy yêu cầu xem phòng?',
-      'Sau khi hủy, yêu cầu này sẽ không thể khôi phục.',
-      [
-        { text: 'Quay lại', style: 'cancel' },
-        { text: 'Hủy yêu cầu', style: 'destructive', onPress: perform },
-      ],
-    );
+    Alert.alert('Hủy yêu cầu xem phòng?', 'Sau khi hủy, yêu cầu này sẽ không thể khôi phục.', [
+      { text: 'Quay lại', style: 'cancel' },
+      { text: 'Hủy yêu cầu', style: 'destructive', onPress: perform },
+    ]);
   }
 
   if (chatRequestId) {
@@ -287,47 +238,53 @@ export default function MyViewingRequestsScreen({
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() =>
-              run((tokenAtCall, seq) => fetchPage(0, tokenAtCall, seq), true)
-            }
-            colors={['#146B52']}
+            onRefresh={() => run((tokenAtCall, seq) => fetchPage(0, tokenAtCall, seq), true)}
+            colors={['#106C54']}
           />
         }
       >
-        {onBack ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-            hitSlop={8}
-            onPress={() => {
-              if (!pending.current) onBack();
-            }}
-            style={styles.back}
-          >
-            <Text style={styles.link}>‹ Quay lại</Text>
-          </Pressable>
-        ) : (
-          <Text style={styles.eyebrow}>THEO DÕI HẸN XEM</Text>
+        {header ?? (
+          <>
+            {onBack ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Quay lại"
+                hitSlop={8}
+                onPress={() => {
+                  if (!pending.current) onBack();
+                }}
+                style={styles.back}
+              >
+                <Text style={styles.link}>‹ Quay lại</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.eyebrow}>THEO DÕI HẸN XEM</Text>
+            )}
+            <Text accessibilityRole="header" style={styles.title}>
+              Yêu cầu của tôi
+            </Text>
+            {!onBack ? (
+              <Text style={styles.subtitle}>Theo dõi trạng thái hẹn xem và hủy yêu cầu đang chờ.</Text>
+            ) : null}
+          </>
         )}
-        <Text accessibilityRole="header" style={styles.title}>
-          Yêu cầu của tôi
-        </Text>
-        {!onBack ? (
-          <Text style={styles.subtitle}>
-            Theo dõi trạng thái hẹn xem và hủy yêu cầu đang chờ.
-          </Text>
-        ) : null}
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         ) : null}
-        {busy && !refreshing ? <ActivityIndicator color="#146B52" /> : null}
+        {busy && !refreshing ? <ActivityIndicator color="#106C54" /> : null}
         {!busy && !error && items.length === 0 ? (
-          <Text style={styles.muted}>Bạn chưa gửi yêu cầu xem phòng nào.</Text>
+          <EmptyPanel
+            icon="date"
+            message="Bạn chưa gửi yêu cầu xem phòng nào."
+            hint="Mở chi tiết phòng và chọn Yêu cầu xem phòng để đặt lịch."
+          />
         ) : null}
         {items.map(item => {
           const badgeColors = viewingStatusBadgeColors[item.status];
+          const title = item.listingTitle || 'Tin phòng #' + item.listingId.slice(0, 8);
+          const photo = covers?.get(item.listingId);
           return (
             <View key={item.id} style={styles.card}>
               <View style={styles.badges}>
@@ -346,38 +303,42 @@ export default function MyViewingRequestsScreen({
                   <Text style={styles.closedBadge}>Tin đã đóng</Text>
                 ) : null}
               </View>
-              <Text style={styles.name}>
-                {item.listingTitle || `Tin phòng #${item.listingId.slice(0, 8)}`}
-              </Text>
-              <Text style={styles.detail}>
-                Thời gian hẹn: {formatViewingTime(item.preferredAt)}
-              </Text>
-              <Text style={styles.muted}>
-                {item.occupantCount} người ở ·{' '}
-                {item.hasPets ? 'Có thú cưng' : 'Không có thú cưng'}
-              </Text>
-              {item.note ? (
-                <Text style={styles.note}>Ghi chú: {item.note}</Text>
-              ) : null}
-              {item.status === 'PENDING' ? (
-                <View style={styles.actions}>
+              <View style={styles.room}>
+                {photo && <RoomImage uri={photo} style={styles.cover} />}
+                <View style={styles.info}>
+                  <Text style={styles.name}>{title}</Text>
+                  <Text style={styles.detail}>Thời gian hẹn: {formatViewingTime(item.preferredAt)}</Text>
+                  <Text style={styles.muted}>
+                    {item.occupantCount} người ở · {item.hasPets ? 'Có thú cưng' : 'Không có thú cưng'}
+                  </Text>
+                </View>
+              </View>
+              {item.note ? <Text style={styles.note}>Ghi chú: {item.note}</Text> : null}
+              <View style={styles.actions}>
+                {item.status === 'PENDING' && (
                   <Action
                     label="Hủy yêu cầu"
                     danger
                     disabled={busy}
                     onPress={() => cancelRequest(item)}
                   />
-                </View>
-              ) : null}
-              {item.status === 'ACCEPTED' ? (
-                <View style={styles.actions}>
+                )}
+                {item.status === 'ACCEPTED' && (
                   <Action
                     label="Nhắn tin & Liên hệ"
                     disabled={busy}
                     onPress={() => setChatRequestId(item.id)}
                   />
-                </View>
-              ) : null}
+                )}
+                {onListing && item.listingStatus !== 'CLOSED' && item.listingStatus !== 'DRAFT' && (
+                  <Action
+                    label="Xem chi tiết"
+                    plain
+                    disabled={busy}
+                    onPress={() => onListing(item.listingId, title)}
+                  />
+                )}
+              </View>
             </View>
           );
         })}
@@ -386,18 +347,14 @@ export default function MyViewingRequestsScreen({
             label="Xem thêm"
             plain
             disabled={busy}
-            onPress={() =>
-              run((tokenAtCall, seq) => fetchPage(nextPage, tokenAtCall, seq))
-            }
+            onPress={() => run((tokenAtCall, seq) => fetchPage(nextPage, tokenAtCall, seq))}
           />
         ) : null}
         <Action
           label="Làm mới"
           plain
           disabled={busy}
-          onPress={() =>
-            run((tokenAtCall, seq) => fetchPage(0, tokenAtCall, seq))
-          }
+          onPress={() => run((tokenAtCall, seq) => fetchPage(0, tokenAtCall, seq))}
         />
       </ScrollView>
     </View>
@@ -405,7 +362,7 @@ export default function MyViewingRequestsScreen({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F7F9F6' },
+  screen: { flex: 1, backgroundColor: '#F6F8F5' },
   content: { paddingHorizontal: 18, gap: 14 },
   eyebrow: {
     color: '#75867F',
@@ -420,19 +377,19 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 4,
   },
-  title: { fontSize: 27, lineHeight: 34, fontWeight: '800', color: '#17352D' },
-  subtitle: { color: '#546961', fontSize: 13, marginTop: -6 },
+  title: { fontSize: 27, lineHeight: 34, fontWeight: '800', color: '#15372F' },
+  subtitle: { color: '#536D63', fontSize: 13, marginTop: -6 },
   button: {
     paddingVertical: 13,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: '#146B52',
+    backgroundColor: '#106C54',
     alignItems: 'center',
   },
   outline: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#DFE7E1',
+    borderColor: '#DFE8E1',
   },
   danger: {
     backgroundColor: '#FFFFFF',
@@ -441,16 +398,19 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: '#FFFFFF', fontWeight: '700' },
   dangerText: { color: '#A92827', fontWeight: '700' },
-  link: { color: '#146B52', fontWeight: '700' },
-  muted: { color: '#546961' },
+  link: { color: '#106C54', fontWeight: '700' },
+  muted: { color: '#536D63' },
   disabled: { opacity: 0.6 },
+  room: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cover: { height: 76, width: 76, borderRadius: 12 },
+  info: { flex: 1, gap: 5 },
   card: {
     padding: 16,
     gap: 8,
     borderRadius: 16,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#DFE7E1',
+    borderColor: '#DFE8E1',
   },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   badge: {
@@ -465,7 +425,7 @@ const styles = StyleSheet.create({
   closedBadge: {
     alignSelf: 'flex-start',
     backgroundColor: '#EEF1EF',
-    color: '#546961',
+    color: '#536D63',
     paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 6,
@@ -473,9 +433,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     overflow: 'hidden',
   },
-  name: { fontSize: 18, fontWeight: '700', color: '#17352D' },
-  detail: { color: '#17352D', fontWeight: '600' },
-  note: { color: '#546961', fontStyle: 'italic' },
+  name: { fontSize: 18, fontWeight: '700', color: '#15372F' },
+  detail: { color: '#15372F', fontWeight: '600' },
+  note: { color: '#536D63', fontStyle: 'italic' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 6 },
   error: { color: '#A92827', fontWeight: '600' },
 });

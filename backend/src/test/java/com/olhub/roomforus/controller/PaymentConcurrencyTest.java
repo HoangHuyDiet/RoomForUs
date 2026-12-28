@@ -3,6 +3,7 @@ package com.olhub.roomforus.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,8 +36,12 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest(properties = "app.storage.enabled=false")
+@SpringBootTest(properties = {
+        "app.storage.enabled=false",
+        "app.vnpay.hash-secret=test-only-payment-secret"
+})
 @AutoConfigureMockMvc
 class PaymentConcurrencyTest {
 
@@ -49,6 +54,63 @@ class PaymentConcurrencyTest {
     @Autowired private PaymentTransactionRepository payments;
     @Autowired private VnpaySigner vnpay;
     @Autowired private JwtService jwt;
+
+    @Test
+    @Transactional
+    void onlyVerifiedIpnCanSettleAnInvoiceWhenSimulationIsDisabledByDefault() throws Exception {
+        UUID ownerId = createUser("Owner");
+        UUID tenantId = createUser("Tenant");
+        var contract = createContract(createListing(ownerId).getId(), tenantId, BigDecimal.valueOf(3_000_000));
+        String token = "Bearer " + jwt.issueToken(tenantId);
+        String invoice = http.perform(post("/api/v1/rental-contracts/{id}/invoices", contract.getId())
+                        .header("Authorization", "Bearer " + jwt.issueToken(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"billingMonth":"2026-12","roomRent":3000000,
+                                 "electricStart":0,"electricEnd":80,"electricUnitPrice":3500,
+                                 "waterStart":0,"waterEnd":6,"waterUnitPrice":15000}
+                                """))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String invoiceId = json.readTree(invoice).path("data").path("id").asText();
+        String payment = http.perform(post("/api/v1/payments")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"contractId":"%s","type":"INVOICE","invoiceId":"%s",
+                                 "idempotencyKey":"default-simulation-off"}
+                                """.formatted(contract.getId(), invoiceId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.simulationEnabled").value(false))
+                .andReturn().getResponse().getContentAsString();
+        var tx = json.readTree(payment).path("data");
+        String id = tx.path("id").asText();
+
+        http.perform(post("/api/v1/payments/{id}/vnpay/callback", id)
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"responseCode\":\"00\",\"transactionNo\":\"VNP_OK_INV\"}"))
+                .andExpect(status().isNotFound());
+
+        var signed = vnpay.buildSignedCallbackParams(
+                tx.path("providerRef").asText(), tx.path("amount").decimalValue(), "00", "TEST_IPN");
+        var invalid = get("/api/v1/payments/vnpay/ipn");
+        signed.forEach((key, value) -> invalid.param(key, key.equals("vnp_SecureHash") ? "invalid" : value));
+        http.perform(invalid).andExpect(jsonPath("$.RspCode").value("97"));
+        http.perform(get("/api/v1/payments/{id}", id).header("Authorization", token))
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+        http.perform(get("/api/v1/invoices/{id}", invoiceId).header("Authorization", token))
+                .andExpect(jsonPath("$.data.status").value("UNPAID"))
+                .andExpect(jsonPath("$.data.paidAt").doesNotExist());
+
+        var ipn = get("/api/v1/payments/vnpay/ipn");
+        signed.forEach((key, value) -> ipn.param(key, value));
+        http.perform(ipn).andExpect(jsonPath("$.RspCode").value("00"));
+        http.perform(get("/api/v1/payments/{id}", id).header("Authorization", token))
+                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"));
+        http.perform(get("/api/v1/invoices/{id}", invoiceId).header("Authorization", token))
+                .andExpect(jsonPath("$.data.status").value("PAID"))
+                .andExpect(jsonPath("$.data.paidAt").isNotEmpty());
+    }
 
     @Test
     void concurrentDepositCreatesAndCallbacksRecordOnlyOneSucceededDepositPerContract() throws Exception {

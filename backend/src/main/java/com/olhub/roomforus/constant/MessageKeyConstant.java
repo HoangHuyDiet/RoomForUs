@@ -55,6 +55,7 @@ public final class MessageKeyConstant {
     public static final String PAYMENT_CREATED = "payment.created";
     public static final String PAYMENT_LOADED = "payment.loaded";
     public static final String PAYMENT_UPDATED = "payment.updated";
+    public static final String PAYMENT_UNAVAILABLE = "payment.unavailable";
     public static final String PAYMENT_NOT_FOUND = "payment.not-found";
     public static final String PAYMENT_FORBIDDEN = "payment.forbidden";
     public static final String PAYMENT_ALREADY_COMPLETED = "payment.already-completed";

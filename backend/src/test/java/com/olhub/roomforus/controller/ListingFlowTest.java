@@ -279,6 +279,49 @@ class ListingFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
     }
 
+    @Test
+    void ownerCanPinKeepAndRemovePublishedLocation() throws Exception {
+        String owner = bearer();
+        String area = "Map " + UUID.randomUUID();
+        String path = "/api/v1/listings";
+        var input = json.createObjectNode().put("title", "Studio").put("description", "Gần hồ")
+                .put("provinceCity", "Hà Nội").put("wardCommune", area).put("streetAddress", "Số 1")
+                .put("areaM2", 28).put("monthlyRent", 2500000).put("maxOccupants", 4)
+                .put("roommateWanted", true).put("availableSpots", 2)
+                .put("petsAllowed", true).put("furnished", true);
+        input.putArray("photos");
+        for (var invalid : List.of(input.deepCopy().put("latitude", 21),
+                input.deepCopy().put("longitude", 105),
+                input.deepCopy().put("latitude", -91).put("longitude", 0),
+                input.deepCopy().put("latitude", 0).put("longitude", 181),
+                input.deepCopy().put("latitude", 0).put("longitude", 0).put("clearLocation", true))) {
+            http.perform(post(path).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON)
+                    .content(invalid.toString())).andExpect(status().isBadRequest());
+        }
+        var pinned = input.deepCopy().put("latitude", 20.978).put("longitude", 105.789);
+        var result = http.perform(post(path).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON)
+                .content(pinned.toString())).andExpect(status().isCreated()).andReturn();
+        String url = path + "/" + json.readTree(result.getResponse().getContentAsString()).at("/data/id").asText();
+        http.perform(get(url)).andExpect(status().isNotFound());
+        http.perform(patch(url + "/status").header("Authorization", owner)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+        http.perform(put(url).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON)
+                .content(input.toString())).andExpect(status().isOk());
+        http.perform(get(path).param("area", area)).andExpect(jsonPath("$.data[0].latitude").value(20.978))
+                .andExpect(jsonPath("$.data[0].longitude").value(105.789));
+        http.perform(get(url)).andExpect(jsonPath("$.data.latitude").value(20.978));
+        input.put("clearLocation", true);
+        http.perform(put(url).header("Authorization", bearer()).contentType(MediaType.APPLICATION_JSON)
+                .content(input.toString())).andExpect(status().isForbidden());
+        http.perform(put(url).header("Authorization", owner).contentType(MediaType.APPLICATION_JSON)
+                .content(input.toString())).andExpect(status().isOk());
+        http.perform(get(path).param("area", area)).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].latitude").doesNotExist())
+                .andExpect(jsonPath("$.data[0].longitude").doesNotExist())
+                .andExpect(jsonPath("$.data[0].availableSpots").value(2));
+    }
+
     private String createAndPublish(
             String owner, String title, String ward, int rent, int occupants, boolean pets, List<String> imageUrls)
             throws Exception {

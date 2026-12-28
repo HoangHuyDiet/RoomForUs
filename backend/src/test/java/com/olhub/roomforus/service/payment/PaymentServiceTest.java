@@ -48,6 +48,23 @@ class PaymentServiceTest {
             "http://127.0.0.1:8080/api/v1/payments/vnpay/return");
 
     @Test
+    void missingSecretRejectsCallbacksAndCannotSignPayments() {
+        var unconfigured = new VnpaySigner("https://example.test", "TEST", " ", "http://localhost/return");
+        var signed = signer.buildSignedCallbackParams("REF", BigDecimal.TEN, "00", "TEST");
+        assertThat(unconfigured.verifySignature(signed)).isFalse();
+        assertThatThrownBy(() -> unconfigured.signParams(signed))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void disabledSimulationRejectsDirectServiceCallsBeforeLoadingTransactions() {
+        var service = new PaymentServiceImpl(payments, contracts, invoices, listings, signer);
+        assertThatThrownBy(() -> service.simulateSandboxCallback(UUID.randomUUID(), UUID.randomUUID(), "00", "TEST"))
+                .isInstanceOf(BusinessException.class);
+        org.mockito.Mockito.verifyNoInteractions(payments);
+    }
+
+    @Test
     void createsPendingDepositReturnsSameRecordOnRetryAndBlocksSecondPendingDeposit() {
         UUID ownerId = UUID.randomUUID();
         UUID tenantId = UUID.randomUUID();

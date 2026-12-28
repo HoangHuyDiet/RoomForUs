@@ -70,6 +70,8 @@ class SavedListingFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].id").value(secondListingId))
+                .andExpect(jsonPath("$.data[0].roommateWanted").value(true))
+                .andExpect(jsonPath("$.data[0].availableSpots").value(1))
                 .andExpect(jsonPath("$.data[0].photoUrl").value("https://example.test/cover.jpg"))
                 .andExpect(jsonPath("$.data[1].id").value(firstListingId));
         http.perform(get("/api/v1/saved-listings").header("Authorization", anotherUser.token()))
@@ -125,7 +127,7 @@ class SavedListingFlowTest {
         String input = """
                 {"title":"Saved listing %s","description":"Bright room","provinceCity":"Ho Chi Minh City",
                  "wardCommune":"Linh Trung","streetAddress":"12 Example Street","monthlyRent":3200000,
-                 "areaM2":25,"maxOccupants":2,"furnished":true,"petsAllowed":false,
+                 "areaM2":25,"maxOccupants":2,"roommateWanted":true,"availableSpots":1,"furnished":true,"petsAllowed":false,
                  "photos":[{"imageUrl":"https://example.test/cover.jpg","sortOrder":0},
                            {"imageUrl":"https://example.test/second.jpg","sortOrder":1}]}
                 """.formatted(UUID.randomUUID());

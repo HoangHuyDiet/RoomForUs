@@ -251,6 +251,7 @@ export default function PaymentSandboxScreen({
   }
 
   function simulateResult(tx: PaymentTransaction, responseCode: string) {
+    if (tx.simulationEnabled !== true) return;
     run(async () => {
       const updated = await paymentApi.simulateVnpayCallback(
         token,
@@ -306,6 +307,7 @@ export default function PaymentSandboxScreen({
           Thanh toán & Đặt cọc
         </Text>
         <Text style={styles.subtitle}>{title}</Text>
+        <Text style={styles.sandbox}>Môi trường thử nghiệm VNPay. Không chuyển tiền thật.</Text>
 
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -365,35 +367,41 @@ export default function PaymentSandboxScreen({
                   disabled={busy}
                   secondary
                 />
-                <View style={styles.divider} />
-                <Text style={styles.muted}>
-                  Mô phỏng phản hồi VNPay Sandbox (khi test nội bộ):
-                </Text>
-                <ActionButton
-                  label="Xác nhận VNPay thành công"
-                  onPress={() => simulateResult(currentTx, '00')}
-                  disabled={busy}
-                />
-                <ActionButton
-                  label="Xác nhận VNPay thất bại"
-                  onPress={() => simulateResult(currentTx, '24')}
-                  disabled={busy}
-                  secondary
-                />
+                {currentTx.simulationEnabled === true && (
+                  <>
+                    <View style={styles.divider} />
+                    <Text style={styles.muted}>
+                      Mô phỏng phản hồi VNPay Sandbox (khi test nội bộ):
+                    </Text>
+                    <ActionButton
+                      label="Xác nhận VNPay thành công"
+                      onPress={() => simulateResult(currentTx, '00')}
+                      disabled={busy}
+                    />
+                    <ActionButton
+                      label="Xác nhận VNPay thất bại"
+                      onPress={() => simulateResult(currentTx, '24')}
+                      disabled={busy}
+                      secondary
+                    />
+                  </>
+                )}
               </>
             ) : (
               <>
-                <ActionButton
-                  label="Gửi lại phản hồi trùng (kiểm tra idempotent)"
-                  onPress={() =>
-                    simulateResult(
-                      currentTx,
-                      currentTx.status === 'SUCCEEDED' ? '00' : '24',
-                    )
-                  }
-                  disabled={busy}
-                  secondary
-                />
+                {currentTx.simulationEnabled === true && (
+                  <ActionButton
+                    label="Gửi lại phản hồi trùng (kiểm tra idempotent)"
+                    onPress={() =>
+                      simulateResult(
+                        currentTx,
+                        currentTx.status === 'SUCCEEDED' ? '00' : '24',
+                      )
+                    }
+                    disabled={busy}
+                    secondary
+                  />
+                )}
                 <ActionButton
                   label="Tạo giao dịch mới"
                   onPress={startNewAttempt}
@@ -569,6 +577,7 @@ export default function PaymentSandboxScreen({
 }
 
 const styles = StyleSheet.create({
+  sandbox:{backgroundColor:'#FFF0D5',padding:14,borderRadius:12,color:'#864408',lineHeight:20,fontWeight:'600'},
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: 20, gap: 14, paddingBottom: 40 },
   title: { color: colors.ink, fontSize: 26, fontWeight: '800' },
