@@ -22,4 +22,5 @@
     <include file="changes/20261226-2200-payment-guards-and-invoice-fk.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261229-0100-admin-console.xml" relativeToChangelogFile="true"/>
     <include file="changes/20261229-0200-verification-evidence.xml" relativeToChangelogFile="true"/>
+    <include file="changes/20261229-0300-verification-multiple-evidence.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

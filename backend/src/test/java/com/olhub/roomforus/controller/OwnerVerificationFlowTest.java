@@ -79,15 +79,27 @@ class OwnerVerificationFlowTest {
                 .andExpect(status().isBadRequest());
         http.perform(form(token,"OWNER","IN_PERSON_ID").file(new MockMultipartFile("DEED","fake.jpg",
                 "image/jpeg", "text".getBytes()))).andExpect(status().isUnsupportedMediaType());
+        http.perform(form(token,"AUTHORIZED","REDACTED_ID")
+                        .file(image("DEED")).file(image("DEED")).file(image("DEED"))
+                        .file(image("AUTHORIZATION")).file(image("IDENTITY")).file(image("IDENTITY"))
+                        .file(image("FIRE")).file(image("SECURITY")).file(image("FIRE")))
+                .andExpect(status().isBadRequest());
         assertThat(jdbc.queryForObject("select count(*) from verification_submissions where applicant_id=?",
                 Integer.class, applicant)).isZero();
         http.perform(form(token,"AUTHORIZED","REDACTED_ID").file(image("DEED")).file(image("AUTHORIZATION"))
-                        .file(image("IDENTITY")).file(image("FIRE")).param("note","Quản lý phòng mẫu"))
+                        .file(image("DEED")).file(image("DEED")).file(image("IDENTITY")).file(image("IDENTITY"))
+                        .file(image("FIRE")).file(image("SECURITY")).param("note","Quản lý phòng mẫu"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PENDING"));
         users.flush();
         http.perform(form(token,"OWNER","IN_PERSON_ID").file(image("DEED"))).andExpect(status().isConflict());
         var first = jdbc.queryForObject("select id from verification_submissions where applicant_id=?", UUID.class, applicant);
-        var doc = jdbc.queryForObject("select id from verification_documents where submission_id=? and kind='IDENTITY'",
+        assertThat(jdbc.queryForObject("select count(*) from verification_documents where submission_id=?",
+                Integer.class, first)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("select max(page_number) from verification_documents where submission_id=? and kind='DEED'",
+                Integer.class, first)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("select count(*) from verification_documents where submission_id=? and kind='IDENTITY'",
+                Integer.class, first)).isEqualTo(2);
+        var doc = jdbc.queryForObject("select id from verification_documents where submission_id=? and kind='IDENTITY' and page_number=1",
                 UUID.class, first);
         String url = reviews + "/" + applicant + "/documents/" + doc;
         http.perform(get(url)).andExpect(status().isUnauthorized());
@@ -101,7 +113,7 @@ class OwnerVerificationFlowTest {
         assertThat(jdbc.queryForObject("select encrypted_image from verification_documents where id=?",
                 byte[].class,doc)).isNotEqualTo(bytes);
         http.perform(get(reviews+"/"+applicant).header("Authorization",reviewerToken))
-                .andExpect(jsonPath("$.data.documents.length()").value(4))
+                .andExpect(jsonPath("$.data.documents.length()").value(8))
                 .andExpect(jsonPath("$.data.applicant_type").value("AUTHORIZED"));
         String target = reviews+"/"+applicant;
         String approval = "{\"status\":\"VERIFIED\",\"submissionId\":\"%s\",\"identityChecked\":true,"

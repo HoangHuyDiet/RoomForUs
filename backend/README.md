@@ -18,6 +18,22 @@ Danh sách, chi tiết và Tin của tôi trả lại cặp tọa độ. Tin cũ
 
 Backend dùng Java 21, Maven Wrapper, Spring Boot 3.3 và PostgreSQL. Đặt JDK 21 cho module Maven trong IntelliJ hoặc đặt `JAVA_HOME` trỏ đến JDK 21 trước khi chạy lệnh.
 
+### Khóa mã hóa hồ sơ xác minh chủ nhà
+
+API gửi hồ sơ cần biến môi trường `VERIFICATION_DOCUMENT_KEY` chứa khóa AES 32 byte dạng Base64. Nếu chưa cấu hình, API trả `503 VERIFICATION_UNAVAILABLE`; giao diện sẽ hiển thị thông báo kiểm tra khóa tài liệu. Tạo khóa một lần trong PowerShell:
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$key = [Convert]::ToBase64String($bytes)
+[Environment]::SetEnvironmentVariable('VERIFICATION_DOCUMENT_KEY', $key, 'User')
+$env:VERIFICATION_DOCUMENT_KEY = $key
+$rng.Dispose()
+```
+
+Khởi động backend từ cùng cửa sổ PowerShell, hoặc khởi động lại IntelliJ để IDE nhận biến người dùng vừa lưu. Giữ nguyên khóa cho mọi lần chạy: đổi khóa sẽ khiến backend không đọc được ảnh hồ sơ đã mã hóa bằng khóa cũ. Không đưa giá trị khóa vào Git hoặc chia sẻ khóa.
+
 ## Chạy trên Windows
 
 Từ thư mục `backend`, đặt `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` và `JWT_SECRET` trong cấu hình chạy của IntelliJ hoặc phiên PowerShell hiện tại. URL local ví dụ `jdbc:postgresql://127.0.0.1:5432/roomforus`. `JWT_SECRET` cần ít nhất 32 byte UTF-8 và phải là bí mật ngẫu nhiên khi triển khai.

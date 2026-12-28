@@ -39,6 +39,16 @@ public class OwnerVerificationServiceImpl implements OwnerVerificationService {
     @Transactional
     public Profile submit(UUID actor, Submission form, Map<String, List<MultipartFile>> files) {
         validate(form, files);
+        // Kiểm tra và mã hóa toàn bộ ảnh trước khi ghi, để ảnh lỗi không để lại hồ sơ dở dang.
+        record Document(UUID id, String kind, int page, byte[] image) {}
+        var documents = new java.util.ArrayList<Document>();
+        for (var part : files.entrySet()) {
+            int page = 0;
+            for (MultipartFile file : part.getValue()) {
+                UUID id = UuidV7Generator.generate();
+                documents.add(new Document(id, part.getKey(), ++page, images.encode(file, actor, id)));
+            }
+        }
         var user = users.lockById(actor).orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
         if (user.getVerificationStatus() != null && user.getVerificationStatus() != VerificationStatus.REJECTED) {
             throw new BusinessException(ErrorCode.INVALID_STATUS_TRANSITION, "verification.conflict");
@@ -51,15 +61,11 @@ public class OwnerVerificationServiceImpl implements OwnerVerificationService {
                 VALUES (?,?,?,?,?,?)
                 """).params(submission, actor, form.applicantType().name(), form.identityMethod().name(),
                         form.address().strip(), form.residenceSupport().name()).update();
-        for (var part : files.entrySet()) {
-            int page = 0;
-            for (MultipartFile file : part.getValue()) {
-                UUID id = UuidV7Generator.generate();
-                db.sql("""
-                        INSERT INTO verification_documents(id, submission_id, kind, page_number, encrypted_image)
-                        VALUES (?,?,?,?,?)
-                        """).params(id, submission, part.getKey(), ++page, images.encode(file, actor, id)).update();
-            }
+        for (var document : documents) {
+            db.sql("""
+                    INSERT INTO verification_documents(id, submission_id, kind, page_number, encrypted_image)
+                    VALUES (?,?,?,?,?)
+                    """).params(document.id(), submission, document.kind(), document.page(), document.image()).update();
         }
         user.setVerificationNote(form.note().strip());
         user.setVerificationStatus(VerificationStatus.PENDING);
@@ -78,6 +84,7 @@ public class OwnerVerificationServiceImpl implements OwnerVerificationService {
         var allowed = EnumSet.copyOf(required);
         allowed.addAll(EnumSet.of(Kind.SECURITY, Kind.FIRE));
         long total = 0;
+        int documentCount = 0;
         for (var part : files.entrySet()) {
             Kind kind;
             try {
@@ -85,11 +92,12 @@ public class OwnerVerificationServiceImpl implements OwnerVerificationService {
             } catch (IllegalArgumentException unknown) {
                 throw invalid();
             }
-            int max = kind == Kind.IDENTITY ? 1 : 2;
+            int max = kind == Kind.IDENTITY ? 2 : 5;
             if (!allowed.contains(kind) || part.getValue().isEmpty() || part.getValue().size() > max) throw invalid();
             required.remove(kind);
             for (MultipartFile file : part.getValue()) {
                 if (file.isEmpty()) throw invalid();
+                if (++documentCount > 8) throw invalid();
                 total += file.getSize();
                 if (file.getSize() > 5L * 1024 * 1024 || total > 12L * 1024 * 1024) {
                     throw new BusinessException(ErrorCode.IMAGE_TOO_LARGE, "verification.size");
