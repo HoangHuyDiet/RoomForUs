@@ -2,7 +2,7 @@ package com.olhub.roomforus.controller;
 
 import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
-import com.olhub.roomforus.dto.request.ChangePasswordRequest;
+import com.olhub.roomforus.dto.request.ChangePasswordOtpRequest;
 import com.olhub.roomforus.dto.request.ForgotPasswordRequest;
 import com.olhub.roomforus.dto.request.LoginRequest;
 import com.olhub.roomforus.dto.request.RegisterRequest;
@@ -55,11 +55,20 @@ public class AuthController {
         return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.PASSWORD_RESET, locale), null);
     }
 
-    @PatchMapping("/me/password")
-    public ResponseGeneral<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request, Locale locale) {
+    @PostMapping("/me/password/otp")
+    public ResponseGeneral<Void> requestPasswordChangeCode(Locale locale) {
         var userId = SecurityUtils.getCurrentUserId()
                 .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
-        auth.changePassword(userId, request.currentPassword(), request.newPassword());
+        passwordReset.requestResetForUser(userId, locale);
+        return new ResponseGeneral<>("OK", messages.getMessage(MessageKeyConstant.RESET_CODE_SENT, locale), null);
+    }
+
+    @PatchMapping("/me/password")
+    public ResponseGeneral<Void> changePasswordWithCode(
+            @Valid @RequestBody ChangePasswordOtpRequest request, Locale locale) {
+        var userId = SecurityUtils.getCurrentUserId()
+                .orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
+        passwordReset.resetPasswordForUser(userId, request.code(), request.newPassword());
         return new ResponseGeneral<>("OK", messages.getMessage("auth.password-updated", locale), null);
     }
 

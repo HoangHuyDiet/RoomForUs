@@ -106,7 +106,7 @@ export default function AuthScreen({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [passwordChange, setPasswordChange] = useState<{ current: string; next: string; repeat: string } | null>(null);
+  const [passwordChange, setPasswordChange] = useState<{ code: string; next: string; repeat: string; codeSent: boolean } | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [showListings, setShowListings] = useState(false);
   const [showSentRequests, setShowSentRequests] = useState(
@@ -392,19 +392,45 @@ export default function AuthScreen({
     refreshProfile(phone);
   }
 
+  async function requestPasswordChangeCode() {
+    if (!session || !passwordChange || inFlight.current) return;
+    setError('');
+    setNotice('');
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await authApi.requestPasswordChangeCode(session.token);
+      if (activeSession.current !== session) return;
+      setPasswordChange({ ...passwordChange, codeSent: true });
+      setNotice('Nếu email tài khoản nhận được thư, hãy nhập mã 6 chữ số để tiếp tục.');
+    } catch (failure) {
+      if (activeSession.current !== session) return;
+      setError(failure instanceof Error ? failure.message : 'Không gửi được mã. Vui lòng thử lại.');
+    } finally {
+      if (activeSession.current === session) {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
   async function savePassword() {
     if (!session || !passwordChange || inFlight.current) return;
     setNotice('');
     setError('');
-    if (!passwordChange.current || passwordChange.next.trim().length < 8
+    if (!passwordChange.codeSent || !/^\d{6}$/.test(passwordChange.code.trim())) {
+      setError('Nhập mã xác thực gồm đúng 6 chữ số.');
+      return;
+    }
+    if (passwordChange.next.trim().length < 8
         || passwordChange.next !== passwordChange.repeat) {
-      setError('Nhập mật khẩu hiện tại và xác nhận mật khẩu mới có ít nhất 8 ký tự.');
+      setError('Mật khẩu mới cần ít nhất 8 ký tự và hai ô mật khẩu phải khớp.');
       return;
     }
     inFlight.current = true;
     setBusy(true);
     try {
-      await authApi.changePassword(session.token, passwordChange.current, passwordChange.next);
+      await authApi.changePasswordWithCode(session.token, passwordChange.code.trim(), passwordChange.next);
       if (activeSession.current !== session) return;
       setPasswordChange(null);
       setNotice('Đã đổi mật khẩu.');
@@ -574,9 +600,11 @@ export default function AuthScreen({
             <AccountLink icon="user" label="Làm mới hồ sơ" busy={busy} onPress={() => refreshProfile()} />
             {passwordChange ? (
               <>
-                <Field label="Mật khẩu hiện tại" value={passwordChange.current}
-                  onChangeText={current => setPasswordChange({ ...passwordChange, current })}
-                  secureTextEntry autoCapitalize="none" autoComplete="current-password" editable={!busy} />
+                <Text style={styles.description}>Mã xác thực sẽ được gửi đến {session.user.email}.</Text>
+                <PrimaryAction label={passwordChange.codeSent ? 'Gửi lại mã xác thực' : 'Gửi mã xác thực'} busy={busy} onPress={requestPasswordChangeCode} />
+                {passwordChange.codeSent ? <Field label="Mã xác thực 6 chữ số" value={passwordChange.code}
+                  onChangeText={code => setPasswordChange({ ...passwordChange, code })}
+                  keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" editable={!busy} /> : null}
                 <Field label="Mật khẩu mới" value={passwordChange.next}
                   onChangeText={next => setPasswordChange({ ...passwordChange, next })}
                   secureTextEntry autoCapitalize="none" autoComplete="new-password" editable={!busy} />
@@ -587,8 +615,8 @@ export default function AuthScreen({
                 <PrimaryAction label="Hủy đổi mật khẩu" busy={busy} onPress={() => setPasswordChange(null)} />
               </>
             ) : (
-              <AccountLink icon="key" label="Đổi mật khẩu" busy={busy}
-                onPress={() => setPasswordChange({ current: '', next: '', repeat: '' })} />
+                <AccountLink icon="key" label="Đổi mật khẩu" busy={busy}
+                onPress={() => setPasswordChange({ code: '', next: '', repeat: '', codeSent: false })} />
             )}
             <Text style={styles.section}>Hoạt động của tôi</Text>
             <AccountLink icon="date" label="Yêu cầu đã gửi" busy={busy} onPress={() => setShowSentRequests(true)} />
