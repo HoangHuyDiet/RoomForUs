@@ -85,14 +85,23 @@ public class PasswordResetServiceImpl implements PasswordResetService {
             return;
         }
 
+        issueResetCode(user, locale);
+    }
+
+    @Override
+    @Transactional
+    public void requestResetForUser(UUID userId, Locale locale) {
+        mailSender.verifyReady();
+        User user = users.lockById(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
+        issueResetCode(user, locale);
+    }
+
+    private void issueResetCode(User user, Locale locale) {
         Instant now = clock.instant();
         List<PasswordResetCode> existing = resetCodes.lockUnusedByUserId(user.getId());
-        if (!existing.isEmpty()) {
-            for (PasswordResetCode oldCode : existing) {
-                oldCode.setUsedAt(now);
-            }
-            resetCodes.flush();
-        }
+        for (PasswordResetCode oldCode : existing) oldCode.setUsedAt(now);
+        if (!existing.isEmpty()) resetCodes.flush();
 
         String rawCode = String.format("%06d", RANDOM.nextInt(1_000_000));
         PasswordResetCode record = new PasswordResetCode();
@@ -101,7 +110,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         record.setExpiresAt(now.plusSeconds(ttlMinutes * 60L));
         record.setFailedAttempts(0);
         resetCodes.saveAndFlush(record);
-
         mailSender.sendResetCode(user.getEmail(), user.getFullName(), rawCode, ttlMinutes, locale);
     }
 
@@ -117,7 +125,20 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         if (found == null) {
             throw new BusinessException(ErrorCode.RESET_CODE_INVALID);
         }
-        User user = users.lockById(found.getId())
+        resetPasswordLocked(found.getId(), code, newPassword);
+    }
+
+    @Override
+    @Transactional(noRollbackFor = BusinessException.class)
+    public void resetPasswordForUser(UUID userId, String code, String newPassword) {
+        resetPasswordLocked(userId, code, newPassword);
+    }
+
+    private void resetPasswordLocked(UUID userId, String code, String newPassword) {
+        if (newPassword == null || newPassword.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new BusinessException(ErrorCode.PASSWORD_LENGTH);
+        }
+        User user = users.lockById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESET_CODE_INVALID));
 
         List<PasswordResetCode> activeCodes = resetCodes.lockUnusedByUserId(user.getId());
