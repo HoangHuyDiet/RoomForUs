@@ -109,6 +109,7 @@ export function RentalContractsScreen({
         contractId={invoiceContract.id}
         title={listing.title + ' · ' + invoiceContract.tenantName}
         defaultRoomRent={invoiceContract.monthlyRent}
+        contractStartsOn={invoiceContract.startsOn}
         owner
         active={invoiceContract.status === 'ACTIVE'}
         onBack={() => setInvoiceContract(null)}

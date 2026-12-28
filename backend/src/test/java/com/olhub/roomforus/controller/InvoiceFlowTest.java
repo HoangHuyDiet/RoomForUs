@@ -167,6 +167,113 @@ class InvoiceFlowTest {
                 .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
     }
 
+    @Test
+    void rejectsBillingMonthBeforeContractStartAndAllowsStartMonthForFirstDayAndMidMonthContracts() throws Exception {
+        UUID ownerId = userId("Chủ phòng kỳ");
+        UUID tenantFirstId = userId("Người thuê đầu tháng");
+        UUID tenantMidId = userId("Người thuê giữa tháng");
+        String tenantFirstEmail = users.findById(tenantFirstId).orElseThrow().getEmail();
+        String tenantMidEmail = users.findById(tenantMidId).orElseThrow().getEmail();
+
+        Listing firstListing = listing(ownerId, "Phòng đầu tháng");
+        Listing midListing = listing(ownerId, "Phòng giữa tháng");
+
+        // Create contracts via real rental-contracts API (2026-12-01 and mid-month 2026-12-15)
+        String firstContractResp = http.perform(post("/api/v1/me/listings/" + firstListing.getId() + "/rental-contracts")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "tenantEmail": "%s",
+                                  "startsOn": "2026-12-01",
+                                  "monthlyRent": 2500000
+                                }
+                                """.formatted(tenantFirstEmail)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String firstContractId = json.readTree(firstContractResp).path("data").path("id").asText();
+
+        String midContractResp = http.perform(post("/api/v1/me/listings/" + midListing.getId() + "/rental-contracts")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "tenantEmail": "%s",
+                                  "startsOn": "2026-12-15",
+                                  "monthlyRent": 2800000
+                                }
+                                """.formatted(tenantMidEmail)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String midContractId = json.readTree(midContractResp).path("data").path("id").asText();
+
+        String novPayload = """
+                {
+                  "billingMonth": "2026-11",
+                  "electricStart": 100,
+                  "electricEnd": 120,
+                  "electricUnitPrice": 3500,
+                  "waterStart": 10,
+                  "waterEnd": 12,
+                  "waterUnitPrice": 15000
+                }
+                """;
+        String decPayload = """
+                {
+                  "billingMonth": "2026-12",
+                  "electricStart": 100,
+                  "electricEnd": 120,
+                  "electricUnitPrice": 3500,
+                  "waterStart": 10,
+                  "waterEnd": 12,
+                  "waterUnitPrice": 15000
+                }
+                """;
+
+        // 1. Preceding month (2026-11) rejected for both 2026-12-01 and 2026-12-15 contracts; no invoices saved
+        http.perform(post("/api/v1/rental-contracts/" + firstContractId + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(novPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_BILLING_MONTH_BEFORE_START"));
+
+        http.perform(get("/api/v1/me/invoices").header("Authorization", bearer(tenantFirstId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        http.perform(post("/api/v1/rental-contracts/" + midContractId + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(novPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_BILLING_MONTH_BEFORE_START"));
+
+        http.perform(get("/api/v1/me/invoices").header("Authorization", bearer(tenantMidId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        // 2. Start month (2026-12) succeeds for BOTH 2026-12-01 and mid-month 2026-12-15 contracts
+        http.perform(post("/api/v1/rental-contracts/" + firstContractId + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(decPayload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.billingMonth").value("2026-12"));
+
+        http.perform(post("/api/v1/rental-contracts/" + midContractId + "/invoices")
+                        .header("Authorization", bearer(ownerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(decPayload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.billingMonth").value("2026-12"));
+
+        http.perform(get("/api/v1/me/invoices").header("Authorization", bearer(tenantMidId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].billingMonth").value("2026-12"));
+    }
+
     private Listing listing(UUID ownerId, String title) {
         Listing listing = new Listing();
         listing.setOwnerId(ownerId);

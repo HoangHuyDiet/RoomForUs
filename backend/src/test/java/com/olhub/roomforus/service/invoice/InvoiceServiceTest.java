@@ -3,6 +3,8 @@ package com.olhub.roomforus.service.invoice;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.olhub.roomforus.dto.enums.ErrorCode;
@@ -119,6 +121,54 @@ class InvoiceServiceTest {
     }
 
     @Test
+    void rejectsBillingMonthBeforeContractStartAndAllowsStartMonthIncludingMidMonthStart() {
+        UUID ownerId = UUID.randomUUID();
+        UUID tenantId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        UUID contractId = UUID.randomUUID();
+
+        Listing listing = listing(listingId, ownerId, "Phòng giữa tháng");
+        User tenant = user(tenantId, "Minh Anh");
+
+        // Contract starting on 2026-12-01 rejects 2026-11
+        RentalContract startOfMonth = contract(
+                contractId, listingId, tenantId, LocalDate.of(2026, 12, 1), BigDecimal.valueOf(2_500_000), null);
+        when(contracts.lockById(contractId)).thenReturn(Optional.of(startOfMonth));
+        when(listings.findById(listingId)).thenReturn(Optional.of(listing));
+
+        var prevMonthInput = new CreateInvoiceRequest(
+                "2026-11", null, 10, 20, BigDecimal.valueOf(3_500),
+                5, 8, BigDecimal.valueOf(15_000), null, null);
+        assertThatThrownBy(() -> service().create(ownerId, contractId, prevMonthInput))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVOICE_BILLING_MONTH_BEFORE_START);
+        verify(invoices, never()).saveAndFlush(any());
+
+        // Mid-month contract starting on 2026-12-15 also rejects 2026-11 and allows 2026-12
+        RentalContract midMonth = contract(
+                contractId, listingId, tenantId, LocalDate.of(2026, 12, 15), BigDecimal.valueOf(2_500_000), null);
+        when(contracts.lockById(contractId)).thenReturn(Optional.of(midMonth));
+
+        assertThatThrownBy(() -> service().create(ownerId, contractId, prevMonthInput))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVOICE_BILLING_MONTH_BEFORE_START);
+        verify(invoices, never()).saveAndFlush(any());
+
+        var startMonthInput = new CreateInvoiceRequest(
+                "2026-12", null, 10, 20, BigDecimal.valueOf(3_500),
+                5, 8, BigDecimal.valueOf(15_000), null, null);
+        when(invoices.existsByContractIdAndBillingMonth(contractId, "2026-12")).thenReturn(false);
+        when(invoices.saveAndFlush(any(Invoice.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(users.findById(tenantId)).thenReturn(Optional.of(tenant));
+
+        var created = service().create(ownerId, contractId, startMonthInput);
+        assertThat(created.billingMonth()).isEqualTo("2026-12");
+        assertThat(created.totalAmount()).isEqualByComparingTo("2580000");
+    }
+
+    @Test
     void blocksOutsiderFromListingContractInvoices() {
         UUID ownerId = UUID.randomUUID();
         UUID tenantId = UUID.randomUUID();
@@ -141,11 +191,16 @@ class InvoiceServiceTest {
     }
 
     private RentalContract contract(UUID id, UUID listingId, UUID tenantId, BigDecimal rent, Instant endedAt) {
+        return contract(id, listingId, tenantId, LocalDate.of(2026, 12, 1), rent, endedAt);
+    }
+
+    private RentalContract contract(
+            UUID id, UUID listingId, UUID tenantId, LocalDate startsOn, BigDecimal rent, Instant endedAt) {
         RentalContract c = new RentalContract();
         ReflectionTestUtils.setField(c, "id", id);
         c.setListingId(listingId);
         c.setTenantId(tenantId);
-        c.setStartsOn(LocalDate.of(2026, 12, 1));
+        c.setStartsOn(startsOn);
         c.setMonthlyRent(rent);
         c.setEndedAt(endedAt);
         return c;

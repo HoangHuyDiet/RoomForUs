@@ -20,8 +20,10 @@ type Props = {
   contractId: string;
   title: string;
   defaultRoomRent?: number;
+  contractStartsOn?: string;
   owner: boolean;
   active: boolean;
+  onPayInvoice?: (invoice: Invoice) => void;
   onBack: () => void;
   onExpired: () => void;
 };
@@ -52,8 +54,10 @@ export default function ContractInvoicesScreen({
   contractId,
   title,
   defaultRoomRent,
+  contractStartsOn,
   owner,
   active,
+  onPayInvoice,
   onBack,
   onExpired,
 }: Props) {
@@ -63,7 +67,14 @@ export default function ContractInvoicesScreen({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [billingMonth, setBillingMonth] = useState(currentBillingMonth);
+  const startMonth = contractStartsOn && /^\d{4}-\d{2}/.test(contractStartsOn)
+    ? contractStartsOn.slice(0, 7)
+    : null;
+
+  const [billingMonth, setBillingMonth] = useState(() => {
+    const nowMonth = currentBillingMonth();
+    return startMonth && nowMonth < startMonth ? startMonth : nowMonth;
+  });
   const [roomRent, setRoomRent] = useState(
     defaultRoomRent !== undefined ? String(defaultRoomRent) : '',
   );
@@ -184,6 +195,10 @@ export default function ContractInvoicesScreen({
     const month = billingMonth.trim();
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
       setError('Nhập kỳ hóa đơn theo định dạng YYYY-MM (ví dụ: 2026-12).');
+      return;
+    }
+    if (startMonth && month < startMonth) {
+      setError('Kỳ hóa đơn không được trước tháng bắt đầu của hợp đồng.');
       return;
     }
     const rent = parseNonNegativeInt(roomRent);
@@ -472,6 +487,13 @@ export default function ContractInvoicesScreen({
             ) : null}
             {item.note ? (
               <Text style={styles.muted}>{`Ghi chú: ${item.note}`}</Text>
+            ) : null}
+            {!owner && active && item.status === 'UNPAID' && onPayInvoice ? (
+              <ActionButton
+                label={`Thanh toán hóa đơn kỳ ${item.billingMonth}`}
+                onPress={() => onPayInvoice(item)}
+                disabled={busy}
+              />
             ) : null}
           </View>
         ))}

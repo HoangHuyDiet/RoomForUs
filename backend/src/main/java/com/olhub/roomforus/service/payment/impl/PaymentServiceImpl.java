@@ -4,10 +4,12 @@ import com.olhub.roomforus.constant.MessageKeyConstant;
 import com.olhub.roomforus.dto.enums.ErrorCode;
 import com.olhub.roomforus.dto.request.CreatePaymentRequest;
 import com.olhub.roomforus.dto.response.PaymentTransactionResponse;
+import com.olhub.roomforus.entity.Invoice;
 import com.olhub.roomforus.entity.Listing;
 import com.olhub.roomforus.entity.PaymentTransaction;
 import com.olhub.roomforus.entity.RentalContract;
 import com.olhub.roomforus.exception.business.BusinessException;
+import com.olhub.roomforus.repository.InvoiceRepository;
 import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.repository.PaymentTransactionRepository;
 import com.olhub.roomforus.repository.RentalContractRepository;
@@ -37,6 +39,7 @@ public class PaymentServiceImpl implements PaymentService {
 
     private final PaymentTransactionRepository payments;
     private final RentalContractRepository contracts;
+    private final InvoiceRepository invoices;
     private final ListingRepository listings;
     private final VnpaySigner vnpay;
 
@@ -46,6 +49,7 @@ public class PaymentServiceImpl implements PaymentService {
         log.info("(create) payer: {}, contract: {}, type: {}, key: {}",
                 payerId, input.contractId(), input.type(), input.idempotencyKey());
 
+        // Canonical lock order across all payment paths: contracts -> invoices -> payments.
         RentalContract contract = contracts.lockById(input.contractId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_NOT_FOUND));
         Listing listing = listings.findById(contract.getListingId())
@@ -55,7 +59,27 @@ public class PaymentServiceImpl implements PaymentService {
             throw new BusinessException(ErrorCode.FORBIDDEN, MessageKeyConstant.PAYMENT_FORBIDDEN);
         }
 
-        BigDecimal resolvedAmount = input.amount() != null ? input.amount() : contract.getMonthlyRent();
+        Invoice invoice = null;
+        BigDecimal resolvedAmount;
+        if (input.type() == PaymentTransaction.Type.INVOICE) {
+            if (input.invoiceId() == null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, MessageKeyConstant.PAYMENT_INVOICE_REQUIRED);
+            }
+            invoice = invoices.lockById(input.invoiceId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.INVOICE_NOT_FOUND));
+            if (!invoice.getContractId().equals(contract.getId())) {
+                throw new BusinessException(ErrorCode.INVOICE_NOT_FOUND);
+            }
+            resolvedAmount = invoice.getTotalAmount();
+            if (input.amount() != null && input.amount().compareTo(resolvedAmount) != 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, MessageKeyConstant.PAYMENT_AMOUNT_MISMATCH);
+            }
+        } else {
+            if (input.invoiceId() != null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            }
+            resolvedAmount = input.amount() != null ? input.amount() : contract.getMonthlyRent();
+        }
 
         var existingOpt = payments.findByPayerIdAndIdempotencyKey(payerId, input.idempotencyKey());
         if (existingOpt.isPresent()) {
@@ -67,15 +91,24 @@ public class PaymentServiceImpl implements PaymentService {
         if (contract.getEndedAt() != null) {
             throw new BusinessException(ErrorCode.INVALID_STATUS_TRANSITION, MessageKeyConstant.PAYMENT_CONTRACT_ENDED);
         }
-        if (input.type() == PaymentTransaction.Type.DEPOSIT
-                && payments.existsByContractIdAndTypeAndStatus(
-                        contract.getId(), PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)) {
-            throw new BusinessException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
-        }
-        if (input.type() == PaymentTransaction.Type.INVOICE
-                && input.invoiceId() != null
-                && payments.existsByInvoiceIdAndStatus(input.invoiceId(), PaymentTransaction.Status.SUCCEEDED)) {
-            throw new BusinessException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
+
+        if (input.type() == PaymentTransaction.Type.DEPOSIT) {
+            if (payments.existsByContractIdAndTypeAndStatus(
+                    contract.getId(), PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)) {
+                throw new BusinessException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
+            }
+            if (payments.existsByContractIdAndTypeAndStatus(
+                    contract.getId(), PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.PENDING)) {
+                throw new BusinessException(ErrorCode.PAYMENT_PENDING_EXISTS);
+            }
+        } else {
+            if (invoice.getStatus() == Invoice.Status.PAID
+                    || payments.existsByInvoiceIdAndStatus(invoice.getId(), PaymentTransaction.Status.SUCCEEDED)) {
+                throw new BusinessException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
+            }
+            if (payments.existsByInvoiceIdAndStatus(invoice.getId(), PaymentTransaction.Status.PENDING)) {
+                throw new BusinessException(ErrorCode.PAYMENT_PENDING_EXISTS);
+            }
         }
 
         Instant now = Instant.now();
@@ -84,14 +117,14 @@ public class PaymentServiceImpl implements PaymentService {
                 ? input.description()
                 : (input.type() == PaymentTransaction.Type.DEPOSIT
                         ? "Dat coc phong " + listing.getTitle()
-                        : "Thanh toan hoa don " + listing.getTitle());
+                        : "Thanh toan hoa don ky " + invoice.getBillingMonth() + " - " + listing.getTitle());
         String paymentUrl = vnpay.buildPaymentUrl(providerRef, resolvedAmount, description, clientIp, now);
 
         PaymentTransaction tx = new PaymentTransaction();
         tx.setPayerId(payerId);
         tx.setRecipientId(listing.getOwnerId());
         tx.setContractId(contract.getId());
-        tx.setInvoiceId(input.invoiceId());
+        tx.setInvoiceId(invoice != null ? invoice.getId() : null);
         tx.setListingId(listing.getId());
         tx.setType(input.type());
         tx.setAmount(resolvedAmount);
@@ -106,10 +139,24 @@ public class PaymentServiceImpl implements PaymentService {
             PaymentTransaction saved = payments.saveAndFlush(tx);
             return new CreateResult(toResponse(saved, listing), true);
         } catch (DataIntegrityViolationException exception) {
-            PaymentTransaction concurrent = payments.findByPayerIdAndIdempotencyKey(payerId, input.idempotencyKey())
-                    .orElseThrow(() -> exception);
-            assertSamePayload(concurrent, input, resolvedAmount);
-            return new CreateResult(toResponse(concurrent, listing), false);
+            var concurrentOpt = payments.findByPayerIdAndIdempotencyKey(payerId, input.idempotencyKey());
+            if (concurrentOpt.isPresent()) {
+                PaymentTransaction concurrent = concurrentOpt.get();
+                assertSamePayload(concurrent, input, resolvedAmount);
+                return new CreateResult(toResponse(concurrent, listing), false);
+            }
+            if (input.type() == PaymentTransaction.Type.DEPOSIT) {
+                if (payments.existsByContractIdAndTypeAndStatus(
+                        contract.getId(), PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)) {
+                    throw new BusinessException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
+                }
+                throw new BusinessException(ErrorCode.PAYMENT_PENDING_EXISTS);
+            }
+            if (invoice != null && (invoice.getStatus() == Invoice.Status.PAID
+                    || payments.existsByInvoiceIdAndStatus(invoice.getId(), PaymentTransaction.Status.SUCCEEDED))) {
+                throw new BusinessException(ErrorCode.PAYMENT_ALREADY_COMPLETED);
+            }
+            throw new BusinessException(ErrorCode.PAYMENT_PENDING_EXISTS);
         }
     }
 
@@ -126,6 +173,17 @@ public class PaymentServiceImpl implements PaymentService {
             return new VnpayIpnResult("01", "Order not found", null);
         }
 
+        var target = payments.findCallbackTargetByProviderRef(providerRef).orElse(null);
+        if (target == null) {
+            return new VnpayIpnResult("01", "Order not found", null);
+        }
+
+        // Canonical lock order: contracts -> invoices -> payments.
+        // Using a scalar projection above avoids loading a stale PaymentTransaction into Hibernate's L1 cache.
+        contracts.lockById(target.getContractId());
+        Invoice lockedInvoice = target.getInvoiceId() != null
+                ? invoices.lockById(target.getInvoiceId()).orElse(null)
+                : null;
         PaymentTransaction tx = payments.lockByProviderRef(providerRef).orElse(null);
         if (tx == null) {
             return new VnpayIpnResult("01", "Order not found", null);
@@ -151,19 +209,53 @@ public class PaymentServiceImpl implements PaymentService {
             return new VnpayIpnResult("02", "Order already confirmed", toResponse(tx, listing));
         }
 
+        Instant now = Instant.now();
         tx.setVnpResponseCode(responseCode);
         if (vnpTxnNo != null && !vnpTxnNo.isBlank()) {
             tx.setVnpTransactionNo(vnpTxnNo);
         }
-        tx.setCompletedAt(Instant.now());
+        tx.setCompletedAt(now);
+
         if (succeeded) {
-            tx.setStatus(PaymentTransaction.Status.SUCCEEDED);
-            tx.setFailureReason(null);
+            if (tx.getType() == PaymentTransaction.Type.DEPOSIT
+                    && payments.existsByContractIdAndTypeAndStatus(
+                            tx.getContractId(), PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)) {
+                tx.setStatus(PaymentTransaction.Status.FAILED);
+                tx.setFailureReason("Hợp đồng đã ghi nhận giao dịch đặt cọc thành công trước đó.");
+                payments.flush();
+                log.warn("(vnpayCallback) rejected duplicate deposit success for contract {} ref {}",
+                        tx.getContractId(), providerRef);
+                return new VnpayIpnResult("02", "Order already confirmed", toResponse(tx, listing));
+            }
+            if (tx.getType() == PaymentTransaction.Type.INVOICE) {
+                if (lockedInvoice == null
+                        || !lockedInvoice.getContractId().equals(tx.getContractId())
+                        || lockedInvoice.getStatus() == Invoice.Status.PAID
+                        || payments.existsByInvoiceIdAndStatus(
+                                tx.getInvoiceId(), PaymentTransaction.Status.SUCCEEDED)) {
+                    tx.setStatus(PaymentTransaction.Status.FAILED);
+                    tx.setFailureReason("Hóa đơn đã được thanh toán hoặc không còn hợp lệ.");
+                    payments.flush();
+                    log.warn("(vnpayCallback) rejected duplicate invoice payment for invoice {} ref {}",
+                            tx.getInvoiceId(), providerRef);
+                    return new VnpayIpnResult("02", "Order already confirmed", toResponse(tx, listing));
+                }
+                tx.setStatus(PaymentTransaction.Status.SUCCEEDED);
+                tx.setFailureReason(null);
+                lockedInvoice.setStatus(Invoice.Status.PAID);
+                lockedInvoice.setPaidAt(now);
+                invoices.flush();
+                payments.flush();
+            } else {
+                tx.setStatus(PaymentTransaction.Status.SUCCEEDED);
+                tx.setFailureReason(null);
+                payments.flush();
+            }
         } else {
             tx.setStatus(PaymentTransaction.Status.FAILED);
             tx.setFailureReason(describeVnpayError(responseCode));
+            payments.flush();
         }
-        payments.flush();
         log.info("(vnpayCallback) ref: {} -> {} (code={})", providerRef, tx.getStatus(), responseCode);
         return new VnpayIpnResult("00", "Confirm Success", toResponse(tx, listing));
     }
@@ -172,16 +264,16 @@ public class PaymentServiceImpl implements PaymentService {
     @Transactional
     public PaymentTransactionResponse simulateSandboxCallback(
             UUID payerId, UUID transactionId, String responseCode, String transactionNo) {
-        PaymentTransaction tx = payments.lockById(transactionId)
+        var target = payments.findSimulationTargetById(transactionId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_NOT_FOUND));
-        if (!tx.getPayerId().equals(payerId)) {
+        if (!target.getPayerId().equals(payerId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, MessageKeyConstant.PAYMENT_FORBIDDEN);
         }
         String resolvedTxnNo = (transactionNo != null && !transactionNo.isBlank())
                 ? transactionNo
                 : "VNP" + System.currentTimeMillis();
         Map<String, String> signedParams = vnpay.buildSignedCallbackParams(
-                tx.getProviderRef(), tx.getAmount(), responseCode, resolvedTxnNo);
+                target.getProviderRef(), target.getAmount(), responseCode, resolvedTxnNo);
 
         VnpayIpnResult result = handleVnpayCallback(signedParams);
         if ("97".equals(result.rspCode())) {

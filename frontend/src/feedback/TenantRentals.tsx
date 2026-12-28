@@ -167,6 +167,12 @@ export function Incidents({
   );
 }
 
+type PaymentTarget = {
+  rental: Rental;
+  invoiceId?: string;
+  defaultAmount?: number;
+};
+
 type Props = Screen & { header?: React.ReactNode };
 
 export function TenantRentals(props: Props) {
@@ -198,10 +204,28 @@ function RentalList({
   // A successful review is final, even if an earlier refresh finishes later.
   const [submitted, setSubmitted] = useState<string[]>([]);
   const [selected, select] = useState<Rental | null>(null);
-  const [paymentRental, setPaymentRental] = useState<Rental | null>(null);
   const [invoiceRental, setInvoiceRental] = useState<Rental | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
   const [rating, setRating] = useState('');
   useBack(onBack);
+
+  if (paymentTarget) {
+    return (
+      <PaymentSandboxScreen
+        key={`${paymentTarget.rental.id}-${paymentTarget.invoiceId ?? 'default'}`}
+        token={token}
+        contractId={paymentTarget.rental.id}
+        title={paymentTarget.rental.title}
+        defaultAmount={paymentTarget.defaultAmount}
+        initialInvoiceId={paymentTarget.invoiceId ?? null}
+        onBack={() => {
+          setPaymentTarget(null);
+          refreshBills?.();
+        }}
+        onExpired={onExpired}
+      />
+    );
+  }
   if (invoiceRental) {
     return (
       <ContractInvoicesScreen
@@ -211,23 +235,17 @@ function RentalList({
         title={invoiceRental.title}
         owner={false}
         active={invoiceRental.active}
+        onPayInvoice={invoice => {
+          const rental = invoiceRental;
+          setInvoiceRental(null);
+          setPaymentTarget({
+            rental,
+            invoiceId: invoice.id,
+            defaultAmount: invoice.totalAmount,
+          });
+        }}
         onBack={() => {
           setInvoiceRental(null);
-          refreshBills?.();
-        }}
-        onExpired={onExpired}
-      />
-    );
-  }
-  if (paymentRental) {
-    return (
-      <PaymentSandboxScreen
-        key={paymentRental.id}
-        token={token}
-        contractId={paymentRental.id}
-        title={paymentRental.title}
-        onBack={() => {
-          setPaymentRental(null);
           refreshBills?.();
         }}
         onExpired={onExpired}
@@ -288,7 +306,10 @@ function RentalList({
             {bill && <InvoiceOverview bill={bill} />}
             <ActionButton label="Xem hóa đơn" secondary onPress={() => setInvoiceRental(item)} />
             {item.active ? (
-              <ActionButton label="Thanh toán & Đặt cọc (VNPay)" onPress={() => setPaymentRental(item)} />
+              <ActionButton
+                label="Thanh toán & Đặt cọc (VNPay)"
+                onPress={() => setPaymentTarget({ rental: item })}
+              />
             ) : null}
             <ActionButton
               label={item.active ? 'Báo và xem sự cố' : 'Lịch sử sự cố'}
