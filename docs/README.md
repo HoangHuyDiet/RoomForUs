@@ -1,6 +1,6 @@
 # Bộ tài liệu dự án RoomForUs
 
-RoomForUs giúp người tìm phòng lọc tin theo nhu cầu và giúp người cho thuê tiếp nhận yêu cầu xem phòng phù hợp với điều kiện của tin. Phạm vi bản nộp là ứng dụng chạy trên Android thật, báo cáo và slide. Mốc nộp dự kiến là **15/12/2026**.
+RoomForUs giúp người tìm phòng lọc tin theo nhu cầu và giúp người cho thuê tiếp nhận yêu cầu xem phòng phù hợp với điều kiện của tin. Phạm vi bản nộp là ứng dụng chạy trên Android thật, báo cáo và slide. Mốc nộp dự kiến là **30/12/2026**.
 
 ## Mục lục
 
@@ -12,7 +12,7 @@ RoomForUs giúp người tìm phòng lọc tin theo nhu cầu và giúp người
 6. [Viết báo cáo và chuẩn bị slide](#6-viết-báo-cáo-và-chuẩn-bị-slide)
 
 
-Các quy tắc nghiệp vụ và API trong bộ tài liệu là đặc tả để nhóm triển khai. Repo đã có entity, repository, migration và API đăng ký, đăng nhập, đọc hồ sơ bằng JWT. Các API tin đăng, lưu tin và yêu cầu xem phòng thuộc các module tiếp theo.
+Tài liệu ghi lại phạm vi nghiệp vụ, kiến trúc, API lõi và cách chia việc của nhóm. Trên `develop` hiện đã có các module tài khoản, quản lý tin, tìm kiếm và lọc, tin đã lưu, yêu cầu xem phòng, tin ở ghép, hợp đồng, xác minh chủ nhà, đánh giá/báo cáo, gợi ý phòng tương tự, chat, khôi phục mật khẩu, hóa đơn/điện nước và thanh toán sandbox. Các PR #29–#33 đã được merge vào `develop` ngày 28/12/2026. Nhóm cần kiểm thử tích hợp các luồng mới và xác nhận bản demo trên điện thoại Android thật trước khi chốt.
 
 ## 1. Phân tích nghiệp vụ
 
@@ -20,7 +20,7 @@ Các quy tắc nghiệp vụ và API trong bộ tài liệu là đặc tả đ�
 
 Người tìm phòng có thể tìm tin phù hợp theo khu vực, ngân sách, số người ở và nhu cầu mang thú cưng. Người cho thuê có thể mô tả điều kiện phòng, nhận thông tin dự kiến của người xem và phản hồi yêu cầu ngay trong app.
 
-Mỗi tài khoản có thể thực hiện cả hai vai trò. Quyền chủ tin phát sinh trên từng tin do tài khoản đó đăng. Bản nộp tập trung vào đăng tin, tìm phòng và hẹn xem. Chat, bản đồ, thanh toán, hợp đồng và thuật toán gợi ý cá nhân hóa thuộc phạm vi mở rộng.
+Mỗi tài khoản có thể thực hiện cả hai vai trò. Quyền chủ tin phát sinh trên từng tin do tài khoản đó đăng. Phần lõi gồm đăng tin, tìm và lọc phòng, lưu tin và gửi/xử lý yêu cầu xem. Các module mở rộng gồm quản lý cho thuê, hợp đồng, xác minh chủ nhà, đánh giá/báo cáo, chat, khôi phục mật khẩu, hóa đơn và thanh toán sandbox. Bản đồ/GPS và các thẻ dự phòng được theo dõi trong phần phân công bên dưới.
 
 ### Yêu cầu chức năng
 
@@ -186,7 +186,7 @@ Phản hồi JSON dùng `ResponseGeneral<T>` với ba trường `code`, `message
 
 Danh sách trả `data` theo dạng `{ items, page, size, totalElements, totalPages }`. `page` bắt đầu từ 0, mặc định 0. `size` mặc định 20, giới hạn 1–50. Danh sách sắp theo `createdAt` giảm dần, dùng `id` để phân định khi trùng thời điểm.
 
-#### Endpoint theo module
+#### Endpoint theo module cốt lõi
 
 Tất cả đường dẫn trong bảng đều bắt đầu sau prefix `/api/v1`.
 
@@ -245,26 +245,24 @@ Ví dụ gửi yêu cầu xem phòng:
 
 ## 3. Phân chia công việc và lập trình
 
-Mỗi thành viên chịu trách nhiệm từ màn hình React Native đến API và kiểm thử luồng của Epic mình. Jira dùng `Backlog → To Do → In Progress → Review → Done`. Mỗi Epic có thể tách thành thẻ **màn hình và API**, **tích hợp**, **demo và minh chứng**. Thay vai trò bằng tên thành viên khi tạo Epic.
+Hoàng, Tuyến và Dũng đều phụ trách full-stack cho module được giao, gồm màn hình React Native, API, kiểm thử luồng và minh chứng. Jira dùng `Backlog → To Do → In Progress → Review → Done`. Mã card trong bảng là mã Jira. Mỗi card có thể tách thành thẻ **màn hình và API**, **tích hợp**, **demo và minh chứng**.
 
-| Epic | Phụ trách | Việc cần làm | Kết quả khi đóng Epic |
+| Thành viên | Epic lõi và Card Jira | Phạm vi phụ trách | Kết quả cần đạt |
 |---|---|---|---|
-| E1 · Tài khoản và quản lý tin | Bạn | Đăng ký, đăng nhập, cấp JWT, màn Tin của tôi, form tạo/sửa và thao tác đăng/đóng tin | A đăng nhập và tự quản lý tin trên điện thoại. B không sửa được tin của A |
-| E2 · Tìm lọc và lưu phòng | Thành viên 2 | Danh sách, bộ lọc, chi tiết, lưu/bỏ lưu, danh sách đã lưu | B tìm được phòng khớp nhu cầu, lưu phòng và thấy lại sau khi mở app |
-| E3 · Yêu cầu xem phòng | Thành viên 3 | Form gửi, màn yêu cầu của tôi, màn chủ tin xử lý và cập nhật trạng thái | B gửi hợp lệ, A phản hồi, B xem được kết quả |
+| **Hoàng** | E1 · 03, 04, 21, 27, 28, 35, 38 | Tài khoản và hồ sơ; Tin của tôi và quản lý tin ở ghép; dashboard chủ phòng; xác minh chủ nhà; hợp đồng và người đang thuê; thống kê tin đăng (card dự phòng) | Chủ phòng đăng và quản lý tin, xem hợp đồng/người thuê, gửi yêu cầu xác minh; tài khoản vẫn dùng được các chức năng tìm phòng |
+| **Tuyến** | E2 · 07, 16, 17, 21, 22, 23, 26, 33 | Danh sách, tìm kiếm, bộ lọc và chi tiết; bản đồ/GPS và chọn vị trí; lọc tin ở ghép; gợi ý phòng tương tự; đánh giá, báo cáo tin và luồng sự cố | Người tìm phòng lọc đúng theo nhu cầu, xem vị trí khi module bản đồ hoàn tất, gửi đánh giá/báo cáo theo quyền và điều kiện hợp đồng |
+| **Dũng** | E3 · 02, 12, 13, 14, 18, 29, 30, 31, 32 | Tạo và quản lý yêu cầu xem; khôi phục mật khẩu; chat và chia sẻ số điện thoại có đồng ý; hóa đơn/điện nước; thanh toán và đặt cọc sandbox | Người thuê gửi và theo dõi yêu cầu, chat sau khi được chấp nhận, xem hóa đơn và thử thanh toán sandbox; chủ phòng quản lý yêu cầu và chia sẻ liên hệ theo lựa chọn |
 
-- E2 và E3 có thể dựng màn hình bằng dữ liệu JSON mẫu trong lúc E1 hoàn tất đăng nhập. E3 dùng nút **Yêu cầu xem phòng** từ chi tiết của E2 và lối vào **Yêu cầu nhận được** từ tin của E1.
+- Các PR #29–#33 đã được merge vào `develop`. Phần hóa đơn của #32 đã được đồng bộ cùng nhánh thanh toán #31; khi phát triển tiếp, kiểm tra changeset Liquibase trên `develop` trước khi thêm migration mới để tránh tạo thay đổi trùng.
+- Tuyến nối **Yêu cầu xem phòng** của Dũng từ màn chi tiết do Tuyến phụ trách. Lối vào **Yêu cầu nhận được** nằm trong khu vực quản lý cho thuê của Hoàng. Ba người thống nhất API và trạng thái trước khi ghép màn.
 - Thẻ chung **Duyệt wireframe và chốt API** có đầu ra là sơ đồ điều hướng, màn hình chính, ví dụ JSON và người phụ trách mỗi điểm nối. UI/UX hiện đang chờ đội duyệt.
 - Điều kiện chuyển Done là PR đã được thành viên khác review, tiêu chí thẻ đã thử và có ảnh hoặc video nếu thẻ liên quan tới màn hình. Mọi thay đổi schema đi cùng changeset XML.
 
 | Mốc dự kiến | Đầu ra |
 |---|---|
-| 03–04/12 | Duyệt wireframe, chốt API và mẫu JSON. Xác nhận app mẫu chạy trên Android thật |
-| 05–07/12 | E1 hoàn thành đăng nhập và luồng đăng tin, E2 tìm và mở chi tiết, E3 gửi yêu cầu |
-| 08–10/12 | Ghép lưu tin, phản hồi yêu cầu và chạy thử luồng xuyên suốt bằng hai tài khoản |
-| 11–12/12 | Chốt bản demo, sửa lỗi và thu minh chứng kiểm thử |
-| 13–14/12 | Ghép báo cáo, slide và diễn tập bảo vệ |
-| 15/12 | Kiểm tra lần cuối và nộp hoặc trình bày theo lịch lớp |
+| 28/12 | Đồng bộ các PR đã merge, kiểm thử tích hợp API và rà lại migration trên `develop` |
+| 29/12 | Chạy luồng trên Android thật, quay demo bằng hai tài khoản, cập nhật báo cáo/slide và diễn tập bảo vệ |
+| 30/12 | Kiểm tra lần cuối và nộp hoặc trình bày theo lịch lớp |
 
 ## 4. Tích hợp
 
