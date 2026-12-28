@@ -7,7 +7,10 @@ import java.util.UUID;
 public record PaymentTransactionResponse(
         UUID id,
         UUID payerId,
+        String payerName,
         UUID recipientId,
+        String recipientName,
+        String recipientPhone,
         UUID contractId,
         UUID invoiceId,
         UUID listingId,
@@ -17,12 +20,9 @@ public record PaymentTransactionResponse(
         String description,
         String status,
         String provider,
+        String paymentQrUrl,
         String idempotencyKey,
         String providerRef,
-        String paymentUrl,
-        String vnpTransactionNo,
-        String vnpResponseCode,
         String failureReason,
         Instant completedAt,
-        Instant createdAt,
-        boolean simulationEnabled) {}
+        Instant createdAt) {}

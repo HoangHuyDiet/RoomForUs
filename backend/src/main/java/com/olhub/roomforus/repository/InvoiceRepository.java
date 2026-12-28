@@ -21,4 +21,7 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Invoice i where i.id = :id")
     Optional<Invoice> lockById(@Param("id") UUID id);
+
+    @Query("select i.contractId from Invoice i where i.id = :id")
+    Optional<UUID> findContractIdById(@Param("id") UUID id);
 }

@@ -12,6 +12,8 @@ public record InvoiceResponse(
         String listingTitle,
         UUID tenantId,
         String tenantName,
+        String ownerName,
+        String ownerPhone,
         String billingMonth,
         BigDecimal roomRent,
         int electricStart,
@@ -28,5 +30,9 @@ public record InvoiceResponse(
         LocalDate dueDate,
         String note,
         String status,
+        String paymentQrUrl,
+        Instant paymentReportedAt,
+        Instant paymentRejectedAt,
+        String paymentFeedback,
         Instant paidAt,
         Instant createdAt) {}

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261229-1000-qr-payment-and-confirmation" author="roomforus">
+        <sql>
+            CREATE TABLE payment_qr_images (
+                id UUID PRIMARY KEY,
+                owner_id UUID NOT NULL REFERENCES users(id),
+                content_type VARCHAR(32) NOT NULL,
+                image_bytes BYTEA NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL,
+                created_by UUID,
+                updated_by UUID
+            );
+            CREATE INDEX idx_payment_qr_images_owner_created
+                ON payment_qr_images(owner_id, created_at DESC);
+
+            ALTER TABLE users
+                ADD COLUMN payment_qr_id UUID REFERENCES payment_qr_images(id);
+
+            ALTER TABLE invoices
+                ALTER COLUMN status TYPE VARCHAR(32);
+            ALTER TABLE invoices
+                ADD COLUMN payment_qr_id UUID REFERENCES payment_qr_images(id),
+                ADD COLUMN payment_reported_at TIMESTAMPTZ,
+                ADD COLUMN payment_rejected_at TIMESTAMPTZ,
+                ADD COLUMN payment_feedback VARCHAR(500);
+
+            ALTER TABLE payment_transactions
+                ALTER COLUMN status TYPE VARCHAR(32),
+                ALTER COLUMN payment_url DROP NOT NULL;
+            ALTER TABLE payment_transactions
+                ADD COLUMN payment_qr_id UUID REFERENCES payment_qr_images(id);
+
+            DROP INDEX IF EXISTS uq_payment_active_deposit_contract;
+            DROP INDEX IF EXISTS uq_payment_active_invoice;
+
+            UPDATE payment_transactions
+            SET status = 'PENDING_CONFIRMATION'
+            WHERE status = 'PENDING';
+
+            UPDATE payment_transactions
+            SET status = 'NOT_RECEIVED'
+            WHERE status = 'FAILED';
+
+            CREATE UNIQUE INDEX uq_payment_active_deposit_contract
+                ON payment_transactions(contract_id)
+                WHERE type = 'DEPOSIT' AND status IN ('PENDING_CONFIRMATION', 'SUCCEEDED');
+
+            CREATE UNIQUE INDEX uq_payment_active_invoice
+                ON payment_transactions(invoice_id)
+                WHERE type = 'INVOICE' AND invoice_id IS NOT NULL AND status IN ('PENDING_CONFIRMATION', 'SUCCEEDED');
+        </sql>
+    </changeSet>
+</databaseChangeLog>

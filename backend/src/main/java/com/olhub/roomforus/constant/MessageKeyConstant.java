@@ -11,6 +11,8 @@ public final class MessageKeyConstant {
     public static final String SIGNED_IN = "auth.signed-in";
     public static final String PROFILE_LOADED = "auth.profile-loaded";
     public static final String PHONE_UPDATED = "auth.phone-updated";
+    public static final String PAYMENT_QR_UPDATED = "auth.payment-qr-updated";
+    public static final String PAYMENT_QR_REMOVED = "auth.payment-qr-removed";
     public static final String RESET_CODE_SENT = "auth.reset-code-sent";
     public static final String PASSWORD_RESET = "auth.password-reset";
     public static final String RESET_CODE_INVALID = "auth.reset-code-invalid";
@@ -50,20 +52,21 @@ public final class MessageKeyConstant {
     public static final String INVOICE_ALREADY_EXISTS = "invoice.already-exists";
     public static final String INVOICE_INVALID_METER = "invoice.invalid-meter";
     public static final String INVOICE_BILLING_MONTH_BEFORE_START = "invoice.billing-month-before-start";
+    public static final String INVOICE_OWNER_QR_MISSING = "invoice.owner-qr-missing";
     public static final String INVOICE_CONTRACT_ENDED = "invoice.contract-ended";
     public static final String INVOICE_FORBIDDEN = "invoice.forbidden";
     public static final String PAYMENT_CREATED = "payment.created";
     public static final String PAYMENT_LOADED = "payment.loaded";
-    public static final String PAYMENT_UPDATED = "payment.updated";
-    public static final String PAYMENT_UNAVAILABLE = "payment.unavailable";
+    public static final String PAYMENT_CONFIRMED = "payment.confirmed";
+    public static final String PAYMENT_REJECTED = "payment.rejected";
     public static final String PAYMENT_NOT_FOUND = "payment.not-found";
     public static final String PAYMENT_FORBIDDEN = "payment.forbidden";
+    public static final String PAYMENT_OWNER_QR_MISSING = "payment.owner-qr-missing";
     public static final String PAYMENT_ALREADY_COMPLETED = "payment.already-completed";
     public static final String PAYMENT_PENDING_EXISTS = "payment.pending-exists";
     public static final String PAYMENT_INVOICE_REQUIRED = "payment.invoice-required";
     public static final String PAYMENT_AMOUNT_MISMATCH = "payment.amount-mismatch";
     public static final String PAYMENT_IDEMPOTENCY_CONFLICT = "payment.idempotency-conflict";
-    public static final String PAYMENT_INVALID_SIGNATURE = "payment.invalid-signature";
     public static final String PAYMENT_CONTRACT_ENDED = "payment.contract-ended";
 
     private MessageKeyConstant() {

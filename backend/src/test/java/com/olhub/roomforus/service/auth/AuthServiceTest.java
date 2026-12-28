@@ -3,6 +3,7 @@ package com.olhub.roomforus.service.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -14,6 +15,7 @@ import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.security.JwtService;
 import com.olhub.roomforus.service.auth.impl.AuthServiceImpl;
+import com.olhub.roomforus.service.payment.PaymentQrService;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
@@ -29,8 +32,8 @@ class AuthServiceTest {
     private static final String PASSWORD = "test-password";
     private static final String TEST_KEY = "unit-test-key-for-roomforus-only-32-bytes";
 
-    @Mock
-    private UserRepository users;
+    @Mock private UserRepository users;
+    @Mock private PaymentQrService paymentQrs;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
     private final JwtService tokens = new JwtService(TEST_KEY);
 
@@ -48,6 +51,24 @@ class AuthServiceTest {
 
         assertThat(result.email()).isEqualTo(EMAIL);
         assertThat(result.fullName()).isEqualTo("Anna");
+    }
+
+    @Test
+    void registersAccountWithOptionalPaymentQrAndReturnsPublicQrUrl() {
+        UUID userId = UUID.randomUUID();
+        UUID qrId = UUID.randomUUID();
+        when(users.saveAndFlush(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            if (u.getId() == null) ReflectionTestUtils.setField(u, "id", userId);
+            return u;
+        });
+        when(paymentQrs.saveFromBase64(userId, "base64-qr")).thenReturn(qrId);
+        when(paymentQrs.publicUrl(qrId)).thenReturn("http://127.0.0.1:8080/api/v1/payment-qrs/" + qrId);
+
+        var result = service().register(new RegisterRequest("Owner", EMAIL, PASSWORD, "base64-qr"));
+
+        assertThat(result.paymentQrUrl()).isEqualTo("http://127.0.0.1:8080/api/v1/payment-qrs/" + qrId);
+        verify(paymentQrs).saveFromBase64(userId, "base64-qr");
     }
 
     @Test
@@ -98,6 +119,6 @@ class AuthServiceTest {
     }
 
     private AuthService service() {
-        return new AuthServiceImpl(users, passwords, tokens);
+        return new AuthServiceImpl(users, passwords, tokens, paymentQrs);
     }
 }

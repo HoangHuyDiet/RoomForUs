@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { colors } from '../ui/colors';
-import type { Invoice } from '../listings/invoiceApi';
+import type { Invoice, InvoiceStatus } from '../listings/invoiceApi';
 
 export function latestInvoices(invoices: Invoice[]) {
   const latest = new Map<string, Invoice>();
@@ -15,17 +15,25 @@ function amount(value: number) {
   return value.toLocaleString('vi-VN') + ' đ';
 }
 
+const statusLabels: Record<InvoiceStatus, string> = {
+  UNPAID: 'Chưa thanh toán',
+  PENDING_CONFIRMATION: 'Chờ xác nhận',
+  PAID: 'Đã xác nhận',
+  NOT_RECEIVED: 'Chưa nhận được tiền',
+};
+
 export function InvoiceOverview({ bill }: { bill: Invoice }) {
   const [year, month] = bill.billingMonth.split('-');
   const paid = bill.status === 'PAID';
+  const rejected = bill.status === 'NOT_RECEIVED';
   return (
     <View style={style.summary}>
       <View style={style.row}>
         <Text style={style.label}>
           Tháng {month}/{year}
         </Text>
-        <Text style={[style.badge, paid && style.paid]}>
-          {paid ? 'Đã thanh toán' : 'Chưa thanh toán'}
+        <Text style={[style.badge, paid && style.paid, rejected && style.rejected]}>
+          {statusLabels[bill.status] ?? 'Chưa thanh toán'}
         </Text>
       </View>
       <Text style={style.total}>{amount(bill.totalAmount)}</Text>
@@ -67,4 +75,5 @@ const style = StyleSheet.create({
     fontWeight: '700',
   },
   paid: { backgroundColor: colors.greenSoft, color: colors.greenDark },
+  rejected: { backgroundColor: '#FDECEC', color: '#A92827' },
 });

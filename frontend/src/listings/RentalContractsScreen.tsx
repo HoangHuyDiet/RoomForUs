@@ -5,6 +5,7 @@ import { ActionButton, colors } from './ListingControls';
 import type { Listing } from './api';
 import { Incidents } from '../feedback/TenantRentals';
 import ContractInvoicesScreen from './ContractInvoicesScreen';
+import PaymentSandboxScreen from '../payments/PaymentSandboxScreen';
 
 type Contract = {
   id: string;
@@ -26,6 +27,7 @@ export function RentalContractsScreen({
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [selected, select] = useState<Contract | null>(null);
   const [invoiceContract, setInvoiceContract] = useState<Contract | null>(null);
+  const [paymentContract, setPaymentContract] = useState<Contract | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [email, setEmail] = useState('');
   const [startsOn, setStartsOn] = useState('');
@@ -101,6 +103,20 @@ export function RentalContractsScreen({
   }
 
   const active = contracts.find(item => item.status === 'ACTIVE');
+  if (paymentContract) {
+    return (
+      <PaymentSandboxScreen
+        key={paymentContract.id}
+        token={token}
+        contractId={paymentContract.id}
+        title={listing.title + ' · ' + paymentContract.tenantName}
+        defaultAmount={paymentContract.monthlyRent}
+        ownerMode
+        onBack={() => setPaymentContract(null)}
+        onExpired={onExpired}
+      />
+    );
+  }
   if (invoiceContract) {
     return (
       <ContractInvoicesScreen
@@ -134,6 +150,7 @@ export function RentalContractsScreen({
           <Text style={styles.text}>{active.tenantName} · {active.tenantEmail}</Text>
           <Text style={styles.text}>Từ {active.startsOn} · {active.monthlyRent.toLocaleString('vi-VN')} đ/tháng</Text>
           <ActionButton label="Hóa đơn & điện nước" onPress={() => setInvoiceContract(active)} disabled={busy} />
+          <ActionButton label="Xác nhận thanh toán & đặt cọc" onPress={() => setPaymentContract(active)} disabled={busy} secondary />
           <ActionButton label="Xử lý sự cố" onPress={() => select(active)} disabled={busy} secondary />
           <ActionButton label="Kết thúc hợp đồng" onPress={() => end(active)} disabled={busy} secondary />
         </View>

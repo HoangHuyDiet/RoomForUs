@@ -15,7 +15,10 @@ function response(data: unknown, message = '', status = 200) {
 }
 
 function visibleText(tree: ReactTestRenderer.ReactTestRenderer) {
-  return tree.root.findAllByType(Text).map(node => String(node.props.children)).join(' ');
+  return tree.root
+    .findAllByType(Text)
+    .map(node => String(node.props.children))
+    .join(' ');
 }
 
 function input(tree: ReactTestRenderer.ReactTestRenderer, label: string) {
@@ -32,7 +35,16 @@ function button(tree: ReactTestRenderer.ReactTestRenderer, label: string) {
   )[0];
 }
 
-describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempotency)', () => {
+const qrInfo = {
+  contractId: 'contract-1',
+  ownerId: 'owner-1',
+  ownerName: 'Chủ phòng An',
+  ownerPhone: '0901234567',
+  ownerPaymentQrUrl: 'http://127.0.0.1:8080/api/v1/payment-qrs/qr-1',
+  monthlyRent: 3000000,
+};
+
+describe('QR Payment & 2-Way Confirmation: PaymentSandboxScreen', () => {
   beforeEach(() => {
     fetchMock.mockReset();
     globalThis.fetch = fetchMock;
@@ -42,41 +54,35 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
     globalThis.fetch = originalFetch;
   });
 
-  it('creates PENDING VNPay deposit, opens external URL, resends exact payload and transitions', async () => {
-    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  it('shows owner QR for deposit, reports paid (PENDING_CONFIRMATION), and resends exact payload idempotently', async () => {
     const pendingTx = {
-      simulationEnabled: true,
       id: 'tx-1',
       payerId: 'tenant-1',
+      payerName: 'Người thuê Bình',
       recipientId: 'owner-1',
+      recipientName: 'Chủ phòng An',
+      recipientPhone: '0901234567',
       contractId: 'contract-1',
       invoiceId: null,
       listingId: 'listing-1',
-      listingTitle: 'Studio VNPay',
+      listingTitle: 'Studio QR',
       type: 'DEPOSIT' as const,
       amount: 3000000,
       description: 'Đặt cọc tháng 12',
-      status: 'PENDING' as const,
-      provider: 'VNPAY_SANDBOX',
+      status: 'PENDING_CONFIRMATION' as const,
+      provider: 'BANK_QR',
       idempotencyKey: 'pay-key-1',
-      providerRef: 'RFU20261225001',
-      paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=RFU20261225001&vnp_SecureHash=abc',
-      createdAt: '2026-12-25T10:00:00Z',
-    };
-    const succeededTx = {
-      ...pendingTx,
-      status: 'SUCCEEDED' as const,
-      vnpResponseCode: '00',
-      vnpTransactionNo: 'VNP999888',
+      providerRef: 'QR20261229001',
+      paymentQrUrl: qrInfo.ownerPaymentQrUrl,
+      createdAt: '2026-12-29T10:00:00Z',
     };
 
     fetchMock
       .mockResolvedValueOnce(response([])) // paymentApi.forContract
       .mockResolvedValueOnce(response([])) // invoiceApi.forContract
-      .mockResolvedValueOnce(response(pendingTx, 'Đã khởi tạo', 201))
-      .mockResolvedValueOnce(response(pendingTx, 'Đã khởi tạo', 200))
-      .mockResolvedValueOnce(response(succeededTx, 'Đã cập nhật', 200))
-      .mockResolvedValueOnce(response(succeededTx, 'Đã cập nhật', 200));
+      .mockResolvedValueOnce(response(qrInfo)) // paymentApi.contractQrInfo
+      .mockResolvedValueOnce(response(pendingTx, 'Đã báo thanh toán', 201))
+      .mockResolvedValueOnce(response(pendingTx, 'Đã báo thanh toán', 200));
 
     let tree!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
@@ -84,7 +90,7 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
         <PaymentSandboxScreen
           token="tenant-token"
           contractId="contract-1"
-          title="Studio VNPay"
+          title="Studio QR"
           defaultAmount={3000000}
           onBack={jest.fn()}
           onExpired={jest.fn()}
@@ -93,22 +99,19 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
     });
 
     try {
+      expect(visibleText(tree)).toContain('Mã QR nhận tiền · Chủ phòng An');
       await act(() => {
         input(tree, 'Nội dung thanh toán')!.props.onChangeText('Đặt cọc tháng 12');
       });
-      await act(async () => button(tree, 'Tạo giao dịch VNPay Sandbox')!.props.onPress());
-      expect(visibleText(tree)).toContain('Đang chờ thanh toán');
-      expect(visibleText(tree)).toContain('RFU20261225001');
+      await act(async () => button(tree, 'Tôi đã thanh toán')!.props.onPress());
+      expect(visibleText(tree)).toContain('Đang chờ chủ phòng xác nhận');
+      expect(visibleText(tree)).toContain('QR20261229001');
 
-      await act(() => button(tree, 'Mở trang VNPay Sandbox')!.props.onPress());
-      expect(openUrlSpy).toHaveBeenCalledWith(pendingTx.paymentUrl);
-
-      // Resend request sends full matching payload of pendingTx
       await act(async () =>
         button(tree, 'Gửi lại yêu cầu (kiểm tra chống trùng)')!.props.onPress(),
       );
-      const secondBody = JSON.parse(fetchMock.mock.calls[3][1].body);
-      expect(secondBody).toEqual({
+      const retryBody = JSON.parse(fetchMock.mock.calls[4][1].body);
+      expect(retryBody).toEqual({
         contractId: 'contract-1',
         type: 'DEPOSIT',
         amount: 3000000,
@@ -116,22 +119,12 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
         idempotencyKey: 'pay-key-1',
       });
       expect(visibleText(tree)).toContain('Giao dịch của hợp đồng (1)');
-
-      await act(async () => button(tree, 'Xác nhận VNPay thành công')!.props.onPress());
-      expect(visibleText(tree)).toContain('Thành công');
-      expect(visibleText(tree)).toContain('VNP999888');
-
-      await act(async () =>
-        button(tree, 'Gửi lại phản hồi trùng (kiểm tra idempotent)')!.props.onPress(),
-      );
-      expect(visibleText(tree)).toContain('Giao dịch của hợp đồng (1)');
     } finally {
       await act(() => tree.unmount());
-      openUrlSpy.mockRestore();
     }
   });
 
-  it('resends full payload of a selected PENDING INVOICE transaction from history instead of form defaults', async () => {
+  it('resends full payload of a selected PENDING_CONFIRMATION INVOICE transaction from history', async () => {
     const pendingInvoiceTx = {
       id: 'tx-inv-2765',
       payerId: 'tenant-1',
@@ -139,22 +132,23 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
       contractId: 'contract-1',
       invoiceId: 'inv-2765',
       listingId: 'listing-1',
-      listingTitle: 'Studio VNPay',
+      listingTitle: 'Studio QR',
       type: 'INVOICE' as const,
       amount: 2765000,
       description: 'Thanh toán hóa đơn kỳ 2026-12',
-      status: 'PENDING' as const,
-      provider: 'VNPAY_SANDBOX',
+      status: 'PENDING_CONFIRMATION' as const,
+      provider: 'BANK_QR',
       idempotencyKey: 'inv-key-2765',
-      providerRef: 'RFU20261226009',
-      paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=RFU20261226009',
-      createdAt: '2026-12-26T10:00:00Z',
+      providerRef: 'QR20261229009',
+      paymentQrUrl: qrInfo.ownerPaymentQrUrl,
+      createdAt: '2026-12-29T10:00:00Z',
     };
 
     fetchMock
       .mockResolvedValueOnce(response([pendingInvoiceTx])) // paymentApi.forContract
       .mockResolvedValueOnce(response([])) // invoiceApi.forContract
-      .mockResolvedValueOnce(response(pendingInvoiceTx, 'Đã khởi tạo', 200)); // retry POST /payments
+      .mockResolvedValueOnce(response(qrInfo)) // paymentApi.contractQrInfo
+      .mockResolvedValueOnce(response(pendingInvoiceTx, 'OK', 200)); // retry POST /payments
 
     let tree!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
@@ -162,7 +156,7 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
         <PaymentSandboxScreen
           token="tenant-token"
           contractId="contract-1"
-          title="Studio VNPay"
+          title="Studio QR"
           defaultAmount={3000000}
           onBack={jest.fn()}
           onExpired={jest.fn()}
@@ -171,20 +165,17 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
     });
 
     try {
-      // Form starts as DEPOSIT 3.000.000 without invoiceId; user selects the PENDING INVOICE from history
       await act(() =>
-        button(tree, 'Mở giao dịch RFU20261226009')!.props.onPress(),
+        button(tree, 'Mở giao dịch QR20261229009')!.props.onPress(),
       );
       expect(visibleText(tree)).toContain('2.765.000 đ');
       expect(button(tree, 'Kiểm tra lại trạng thái')).toBeDefined();
-      expect(button(tree, 'Xác nhận VNPay thành công')).toBeUndefined();
-      expect(button(tree, 'Xác nhận VNPay thất bại')).toBeUndefined();
 
       await act(async () =>
         button(tree, 'Gửi lại yêu cầu (kiểm tra chống trùng)')!.props.onPress(),
       );
 
-      const retryCall = fetchMock.mock.calls[2];
+      const retryCall = fetchMock.mock.calls[3];
       expect(retryCall[0]).toContain('/payments');
       expect(JSON.parse(retryCall[1].body)).toEqual({
         contractId: 'contract-1',
@@ -199,7 +190,113 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
     }
   });
 
-  it('requires selecting an UNPAID invoice for INVOICE payment, sends exact invoiceId and totalAmount, and refreshes paid status', async () => {
+  it('allows owner to mark NOT_RECEIVED with note and later confirm SUCCEEDED, syncing invoice', async () => {
+    const pendingTx = {
+      id: 'tx-inv-12',
+      payerId: 'tenant-1',
+      payerName: 'Người thuê Bình',
+      recipientId: 'owner-1',
+      recipientName: 'Chủ phòng An',
+      recipientPhone: '0901234567',
+      contractId: 'contract-1',
+      invoiceId: 'inv-12',
+      listingId: 'listing-1',
+      type: 'INVOICE' as const,
+      amount: 2765000,
+      description: 'Hóa đơn 2026-12',
+      status: 'PENDING_CONFIRMATION' as const,
+      provider: 'BANK_QR',
+      idempotencyKey: 'inv-12-key',
+      providerRef: 'QR20261229012',
+      paymentQrUrl: qrInfo.ownerPaymentQrUrl,
+      createdAt: '2026-12-29T10:00:00Z',
+    };
+    const rejectedTx = {
+      ...pendingTx,
+      status: 'NOT_RECEIVED' as const,
+      failureReason: 'Chưa thấy tiền vào tài khoản Vietcombank',
+    };
+    const confirmedTx = {
+      ...pendingTx,
+      status: 'SUCCEEDED' as const,
+      failureReason: null,
+      confirmedAt: '2026-12-29T10:15:00Z',
+    };
+
+    fetchMock
+      .mockResolvedValueOnce(response([pendingTx])) // paymentApi.forContract
+      .mockResolvedValueOnce(response([])) // invoiceApi.forContract
+      .mockResolvedValueOnce(response(qrInfo)) // paymentApi.contractQrInfo
+      .mockResolvedValueOnce(response(rejectedTx, 'Đã ghi nhận', 200)) // reject
+      .mockResolvedValueOnce(response([])) // refreshed invoices
+      .mockResolvedValueOnce(response(confirmedTx, 'Hoàn tất', 200)) // confirm
+      .mockResolvedValueOnce(response([])); // refreshed invoices
+
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <PaymentSandboxScreen
+          token="owner-token"
+          contractId="contract-1"
+          title="Studio QR"
+          ownerMode
+          onBack={jest.fn()}
+          onExpired={jest.fn()}
+        />,
+      );
+    });
+
+    try {
+      expect(visibleText(tree)).toContain('Xác nhận thanh toán & đặt cọc');
+      expect(visibleText(tree)).toContain('Đang chờ chủ phòng xác nhận');
+
+      await act(() => {
+        input(tree, 'Ghi chú chưa nhận được tiền')!.props.onChangeText(
+          'Chưa thấy tiền vào tài khoản Vietcombank',
+        );
+      });
+      await act(async () =>
+        button(tree, 'Chưa nhận được tiền')!.props.onPress(),
+      );
+      expect(fetchMock.mock.calls[3][0]).toContain('/payments/tx-inv-12/reject');
+      expect(visibleText(tree)).toContain(
+        'Chưa thấy tiền vào tài khoản Vietcombank',
+      );
+
+      // Owner later receives money and clicks Hoàn tất
+      await act(async () => button(tree, 'Hoàn tất')!.props.onPress());
+      expect(fetchMock.mock.calls[5][0]).toContain('/payments/tx-inv-12/confirm');
+      expect(visibleText(tree)).toContain('Đã xác nhận');
+      expect(visibleText(tree)).toContain(
+        'Giao dịch đã được chủ phòng xác nhận hoàn tất.',
+      );
+    } finally {
+      await act(() => tree.unmount());
+    }
+  });
+
+  it('shows red NOT_RECEIVED warning, owner phone call button, and resubmit flow for tenant', async () => {
+    const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const notReceivedTx = {
+      id: 'tx-nr-1',
+      payerId: 'tenant-1',
+      recipientId: 'owner-1',
+      recipientName: 'Chủ phòng An',
+      recipientPhone: '0901234567',
+      contractId: 'contract-1',
+      invoiceId: 'inv-12',
+      listingId: 'listing-1',
+      type: 'INVOICE' as const,
+      amount: 2765000,
+      description: 'Hóa đơn 2026-12',
+      status: 'NOT_RECEIVED' as const,
+      provider: 'BANK_QR',
+      idempotencyKey: 'old-key',
+      providerRef: 'QR20261229055',
+      paymentQrUrl: qrInfo.ownerPaymentQrUrl,
+      failureReason: 'Vui lòng gửi lại ảnh biên lai chuyển khoản.',
+      createdAt: '2026-12-29T10:00:00Z',
+    };
     const unpaidInvoice = {
       id: 'inv-12',
       contractId: 'contract-1',
@@ -216,45 +313,16 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
       waterUnitPrice: 15000,
       waterAmount: 90000,
       totalAmount: 2765000,
-      status: 'UNPAID' as const,
-      createdAt: '2026-12-26T09:00:00Z',
-    };
-    const pendingTx = {
-      simulationEnabled: true,
-      id: 'tx-inv-12',
-      payerId: 'tenant-1',
-      recipientId: 'owner-1',
-      contractId: 'contract-1',
-      invoiceId: 'inv-12',
-      listingId: 'listing-1',
-      type: 'INVOICE' as const,
-      amount: 2765000,
-      description: 'Thanh toan hoa don ky 2026-12',
-      status: 'PENDING' as const,
-      provider: 'VNPAY_SANDBOX',
-      idempotencyKey: 'inv-12-key',
-      providerRef: 'RFU20261226012',
-      paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=RFU20261226012',
-      createdAt: '2026-12-26T10:00:00Z',
-    };
-    const succeededTx = {
-      ...pendingTx,
-      status: 'SUCCEEDED' as const,
-      vnpResponseCode: '00',
-      vnpTransactionNo: 'VNP_INV_12',
-    };
-    const paidInvoice = {
-      ...unpaidInvoice,
-      status: 'PAID' as const,
-      paidAt: '2026-12-26T10:05:00Z',
+      status: 'NOT_RECEIVED' as const,
+      paymentQrUrl: qrInfo.ownerPaymentQrUrl,
+      ownerPhone: '0901234567',
+      createdAt: '2026-12-29T09:00:00Z',
     };
 
     fetchMock
-      .mockResolvedValueOnce(response([])) // paymentApi.forContract
+      .mockResolvedValueOnce(response([notReceivedTx])) // paymentApi.forContract
       .mockResolvedValueOnce(response([unpaidInvoice])) // invoiceApi.forContract
-      .mockResolvedValueOnce(response(pendingTx, 'Đã khởi tạo', 201)) // create
-      .mockResolvedValueOnce(response(succeededTx, 'Đã cập nhật', 200)) // callback
-      .mockResolvedValueOnce(response([paidInvoice])); // refreshed invoices after PAID
+      .mockResolvedValueOnce(response(qrInfo)); // paymentApi.contractQrInfo
 
     let tree!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
@@ -262,8 +330,8 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
         <PaymentSandboxScreen
           token="tenant-token"
           contractId="contract-1"
-          title="Studio VNPay"
-          defaultAmount={2500000}
+          title="Studio QR"
+          initialTransaction={notReceivedTx}
           onBack={jest.fn()}
           onExpired={jest.fn()}
         />,
@@ -271,79 +339,25 @@ describe('Card 30 & 31: PaymentSandboxScreen (VNPay Sandbox, Invoices & Idempote
     });
 
     try {
-      await act(() => button(tree, 'Thanh toán hóa đơn')!.props.onPress());
-      expect(visibleText(tree)).toContain('Kỳ 2026-12 · 2.765.000 đ');
-
-      await act(async () =>
-        button(tree, 'Tạo giao dịch VNPay Sandbox')!.props.onPress(),
+      expect(visibleText(tree)).toContain('Chủ phòng chưa nhận được tiền');
+      expect(visibleText(tree)).toContain(
+        'Vui lòng gửi lại ảnh biên lai chuyển khoản.',
       );
-      const createBody = JSON.parse(fetchMock.mock.calls[2][1].body);
-      expect(createBody.contractId).toBe('contract-1');
-      expect(createBody.type).toBe('INVOICE');
-      expect(createBody.invoiceId).toBe('inv-12');
-      expect(createBody.amount).toBe(2765000);
 
-      await act(async () =>
-        button(tree, 'Xác nhận VNPay thành công')!.props.onPress(),
+      await act(() =>
+        button(tree, 'Gọi chủ phòng (0901234567)')!.props.onPress(),
       );
-      expect(visibleText(tree)).toContain('Thành công');
-      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(openUrlSpy).toHaveBeenCalledWith('tel:0901234567');
+
+      await act(() =>
+        button(tree, 'Gửi lại xác nhận đã thanh toán')!.props.onPress(),
+      );
+      expect(visibleText(tree)).toContain('Chuyển khoản qua mã QR chủ phòng');
+      expect(visibleText(tree)).toContain('Kỳ 2026-12 · 2.765.000 đ (Chưa nhận được tiền)');
+      expect(button(tree, 'Tôi đã thanh toán')).toBeDefined();
     } finally {
       await act(() => tree.unmount());
-    }
-  });
-
-  it('displays FAILED state and failure reason when VNPay returns error code 24', async () => {
-    const pendingTx = {
-      simulationEnabled: true,
-      id: 'tx-2',
-      payerId: 'tenant-1',
-      recipientId: 'owner-1',
-      contractId: 'contract-1',
-      invoiceId: 'inv-2',
-      listingId: 'listing-1',
-      type: 'INVOICE' as const,
-      amount: 3500000,
-      description: 'Hóa đơn tháng 12',
-      status: 'PENDING' as const,
-      provider: 'VNPAY_SANDBOX',
-      idempotencyKey: 'pay-key-2',
-      providerRef: 'RFU20261225002',
-      paymentUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=RFU20261225002',
-      createdAt: '2026-12-25T10:00:00Z',
-    };
-    const failedTx = {
-      ...pendingTx,
-      status: 'FAILED' as const,
-      vnpResponseCode: '24',
-      failureReason: 'Người dùng đã hủy giao dịch trên cổng VNPay (mã 24).',
-    };
-
-    fetchMock
-      .mockResolvedValueOnce(response([pendingTx])) // paymentApi.forContract
-      .mockResolvedValueOnce(response([])) // invoiceApi.forContract
-      .mockResolvedValueOnce(response(failedTx));
-
-    let tree!: ReactTestRenderer.ReactTestRenderer;
-    await act(async () => {
-      tree = ReactTestRenderer.create(
-        <PaymentSandboxScreen
-          token="tenant-token"
-          contractId="contract-1"
-          title="Studio VNPay"
-          initialTransaction={pendingTx}
-          onBack={jest.fn()}
-          onExpired={jest.fn()}
-        />,
-      );
-    });
-
-    try {
-      await act(async () => button(tree, 'Xác nhận VNPay thất bại')!.props.onPress());
-      expect(visibleText(tree)).toContain('Thất bại');
-      expect(visibleText(tree)).toContain('Người dùng đã hủy giao dịch trên cổng VNPay (mã 24).');
-    } finally {
-      await act(() => tree.unmount());
+      openUrlSpy.mockRestore();
     }
   });
 });

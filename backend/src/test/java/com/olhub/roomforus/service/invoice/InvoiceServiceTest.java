@@ -19,6 +19,7 @@ import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.repository.RentalContractRepository;
 import com.olhub.roomforus.repository.UserRepository;
 import com.olhub.roomforus.service.invoice.impl.InvoiceServiceImpl;
+import com.olhub.roomforus.service.payment.PaymentQrService;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -37,23 +38,28 @@ class InvoiceServiceTest {
     @Mock private RentalContractRepository contracts;
     @Mock private ListingRepository listings;
     @Mock private UserRepository users;
+    @Mock private PaymentQrService paymentQrs;
 
     @Test
-    void createsInvoiceAndComputesUtilitiesAndTotalOnBackend() {
+    void createsInvoiceWithOwnerQrAndComputesUtilitiesAndTotalOnBackend() {
         UUID ownerId = UUID.randomUUID();
         UUID tenantId = UUID.randomUUID();
         UUID listingId = UUID.randomUUID();
         UUID contractId = UUID.randomUUID();
+        UUID qrId = UUID.randomUUID();
 
         RentalContract contract = contract(contractId, listingId, tenantId, BigDecimal.valueOf(3_000_000), null);
         Listing listing = listing(listingId, ownerId, "Studio gần trường");
-        User tenant = user(tenantId, "Minh Anh");
+        User owner = user(ownerId, "Chủ nhà", qrId);
+        User tenant = user(tenantId, "Minh Anh", null);
 
         when(contracts.lockById(contractId)).thenReturn(Optional.of(contract));
         when(listings.findById(listingId)).thenReturn(Optional.of(listing));
         when(invoices.existsByContractIdAndBillingMonth(contractId, "2026-12")).thenReturn(false);
+        when(users.findById(ownerId)).thenReturn(Optional.of(owner));
         when(invoices.saveAndFlush(any(Invoice.class))).thenAnswer(inv -> inv.getArgument(0));
         when(users.findById(tenantId)).thenReturn(Optional.of(tenant));
+        when(paymentQrs.publicUrl(qrId)).thenReturn("http://127.0.0.1:8080/api/v1/payment-qrs/" + qrId);
 
         var input = new CreateInvoiceRequest(
                 "2026-12", null, 100, 150, BigDecimal.valueOf(3_500),
@@ -68,8 +74,36 @@ class InvoiceServiceTest {
         assertThat(result.waterAmount()).isEqualByComparingTo("90000");
         assertThat(result.totalAmount()).isEqualByComparingTo("3265000");
         assertThat(result.status()).isEqualTo("UNPAID");
+        assertThat(result.paymentQrUrl()).isEqualTo("http://127.0.0.1:8080/api/v1/payment-qrs/" + qrId);
         assertThat(result.listingTitle()).isEqualTo("Studio gần trường");
         assertThat(result.tenantName()).isEqualTo("Minh Anh");
+    }
+
+    @Test
+    void rejectsInvoiceCreationWhenOwnerHasNoPaymentQr() {
+        UUID ownerId = UUID.randomUUID();
+        UUID tenantId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        UUID contractId = UUID.randomUUID();
+
+        RentalContract contract = contract(contractId, listingId, tenantId, BigDecimal.valueOf(2_500_000), null);
+        Listing listing = listing(listingId, ownerId, "Phòng chưa có QR");
+        User ownerWithoutQr = user(ownerId, "Chủ chưa tải QR", null);
+
+        when(contracts.lockById(contractId)).thenReturn(Optional.of(contract));
+        when(listings.findById(listingId)).thenReturn(Optional.of(listing));
+        when(invoices.existsByContractIdAndBillingMonth(contractId, "2026-12")).thenReturn(false);
+        when(users.findById(ownerId)).thenReturn(Optional.of(ownerWithoutQr));
+
+        var input = new CreateInvoiceRequest(
+                "2026-12", null, 10, 20, BigDecimal.valueOf(3_500),
+                5, 8, BigDecimal.valueOf(15_000), null, null);
+
+        assertThatThrownBy(() -> service().create(ownerId, contractId, input))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVOICE_OWNER_QR_MISSING);
+        verify(invoices, never()).saveAndFlush(any());
     }
 
     @Test
@@ -89,13 +123,11 @@ class InvoiceServiceTest {
                 "2026-12", null, 10, 20, BigDecimal.valueOf(3_500),
                 5, 8, BigDecimal.valueOf(15_000), null, null);
 
-        // Tenant cannot create invoice
         assertThatThrownBy(() -> service().create(tenantId, contractId, validInput))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.FORBIDDEN);
 
-        // Closing meter < opening meter
         var badMeter = new CreateInvoiceRequest(
                 "2026-12", null, 50, 40, BigDecimal.valueOf(3_500),
                 5, 8, BigDecimal.valueOf(15_000), null, null);
@@ -104,14 +136,12 @@ class InvoiceServiceTest {
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.INVOICE_INVALID_METER);
 
-        // Duplicate month
         when(invoices.existsByContractIdAndBillingMonth(contractId, "2026-12")).thenReturn(true);
         assertThatThrownBy(() -> service().create(ownerId, contractId, validInput))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.INVOICE_ALREADY_EXISTS);
 
-        // Ended contract
         RentalContract ended = contract(contractId, listingId, tenantId, BigDecimal.valueOf(2_500_000), Instant.now());
         when(contracts.lockById(contractId)).thenReturn(Optional.of(ended));
         assertThatThrownBy(() -> service().create(ownerId, contractId, validInput))
@@ -126,11 +156,12 @@ class InvoiceServiceTest {
         UUID tenantId = UUID.randomUUID();
         UUID listingId = UUID.randomUUID();
         UUID contractId = UUID.randomUUID();
+        UUID qrId = UUID.randomUUID();
 
         Listing listing = listing(listingId, ownerId, "Phòng giữa tháng");
-        User tenant = user(tenantId, "Minh Anh");
+        User owner = user(ownerId, "Chủ nhà", qrId);
+        User tenant = user(tenantId, "Minh Anh", null);
 
-        // Contract starting on 2026-12-01 rejects 2026-11
         RentalContract startOfMonth = contract(
                 contractId, listingId, tenantId, LocalDate.of(2026, 12, 1), BigDecimal.valueOf(2_500_000), null);
         when(contracts.lockById(contractId)).thenReturn(Optional.of(startOfMonth));
@@ -145,7 +176,6 @@ class InvoiceServiceTest {
                 .isEqualTo(ErrorCode.INVOICE_BILLING_MONTH_BEFORE_START);
         verify(invoices, never()).saveAndFlush(any());
 
-        // Mid-month contract starting on 2026-12-15 also rejects 2026-11 and allows 2026-12
         RentalContract midMonth = contract(
                 contractId, listingId, tenantId, LocalDate.of(2026, 12, 15), BigDecimal.valueOf(2_500_000), null);
         when(contracts.lockById(contractId)).thenReturn(Optional.of(midMonth));
@@ -160,6 +190,7 @@ class InvoiceServiceTest {
                 "2026-12", null, 10, 20, BigDecimal.valueOf(3_500),
                 5, 8, BigDecimal.valueOf(15_000), null, null);
         when(invoices.existsByContractIdAndBillingMonth(contractId, "2026-12")).thenReturn(false);
+        when(users.findById(ownerId)).thenReturn(Optional.of(owner));
         when(invoices.saveAndFlush(any(Invoice.class))).thenAnswer(inv -> inv.getArgument(0));
         when(users.findById(tenantId)).thenReturn(Optional.of(tenant));
 
@@ -187,7 +218,7 @@ class InvoiceServiceTest {
     }
 
     private InvoiceService service() {
-        return new InvoiceServiceImpl(invoices, contracts, listings, users);
+        return new InvoiceServiceImpl(invoices, contracts, listings, users, paymentQrs);
     }
 
     private RentalContract contract(UUID id, UUID listingId, UUID tenantId, BigDecimal rent, Instant endedAt) {
@@ -214,10 +245,11 @@ class InvoiceServiceTest {
         return l;
     }
 
-    private User user(UUID id, String fullName) {
+    private User user(UUID id, String fullName, UUID paymentQrId) {
         User u = new User();
         ReflectionTestUtils.setField(u, "id", id);
         u.setFullName(fullName);
+        u.setPaymentQrId(paymentQrId);
         return u;
     }
 }

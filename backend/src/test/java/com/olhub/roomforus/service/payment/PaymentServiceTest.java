@@ -5,8 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.olhub.roomforus.dto.enums.ErrorCode;
@@ -15,15 +13,17 @@ import com.olhub.roomforus.entity.Invoice;
 import com.olhub.roomforus.entity.Listing;
 import com.olhub.roomforus.entity.PaymentTransaction;
 import com.olhub.roomforus.entity.RentalContract;
+import com.olhub.roomforus.entity.User;
 import com.olhub.roomforus.exception.business.BusinessException;
 import com.olhub.roomforus.repository.InvoiceRepository;
 import com.olhub.roomforus.repository.ListingRepository;
 import com.olhub.roomforus.repository.PaymentTransactionRepository;
 import com.olhub.roomforus.repository.RentalContractRepository;
+import com.olhub.roomforus.repository.UserRepository;
+import com.olhub.roomforus.service.invoice.impl.InvoiceServiceImpl;
 import com.olhub.roomforus.service.payment.impl.PaymentServiceImpl;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -40,259 +40,192 @@ class PaymentServiceTest {
     @Mock private RentalContractRepository contracts;
     @Mock private InvoiceRepository invoices;
     @Mock private ListingRepository listings;
-
-    private final VnpaySigner signer = new VnpaySigner(
-            "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
-            "ROOMFORUS",
-            "test-vnpay-secret",
-            "http://127.0.0.1:8080/api/v1/payments/vnpay/return");
+    @Mock private UserRepository users;
+    @Mock private PaymentQrService paymentQrs;
+    @Mock private InvoiceServiceImpl invoiceMapper;
 
     @Test
-    void missingSecretRejectsCallbacksAndCannotSignPayments() {
-        var unconfigured = new VnpaySigner("https://example.test", "TEST", " ", "http://localhost/return");
-        var signed = signer.buildSignedCallbackParams("REF", BigDecimal.TEN, "00", "TEST");
-        assertThat(unconfigured.verifySignature(signed)).isFalse();
-        assertThatThrownBy(() -> unconfigured.signParams(signed))
-                .isInstanceOf(BusinessException.class);
-    }
-
-    @Test
-    void disabledSimulationRejectsDirectServiceCallsBeforeLoadingTransactions() {
-        var service = new PaymentServiceImpl(payments, contracts, invoices, listings, signer);
-        assertThatThrownBy(() -> service.simulateSandboxCallback(UUID.randomUUID(), UUID.randomUUID(), "00", "TEST"))
-                .isInstanceOf(BusinessException.class);
-        org.mockito.Mockito.verifyNoInteractions(payments);
-    }
-
-    @Test
-    void createsPendingDepositReturnsSameRecordOnRetryAndBlocksSecondPendingDeposit() {
+    void createsPendingQrDepositReturnsSameOnRetryBlocksSecondPendingAndRequiresOwnerQr() {
         UUID ownerId = UUID.randomUUID();
         UUID tenantId = UUID.randomUUID();
         UUID listingId = UUID.randomUUID();
         UUID contractId = UUID.randomUUID();
+        UUID qrId = UUID.randomUUID();
 
         RentalContract contract = contract(contractId, listingId, tenantId, BigDecimal.valueOf(3_000_000));
         Listing listing = listing(listingId, ownerId, "Phòng đẹp");
+        User ownerWithoutQr = user(ownerId, "Chủ phòng", "+84912345678", null);
+        User ownerWithQr = user(ownerId, "Chủ phòng", "+84912345678", qrId);
+        User tenant = user(tenantId, "Người thuê", null, null);
 
         when(contracts.lockById(contractId)).thenReturn(Optional.of(contract));
         when(listings.findById(listingId)).thenReturn(Optional.of(listing));
+        when(users.findById(tenantId)).thenReturn(Optional.of(tenant));
         when(payments.findByPayerIdAndIdempotencyKey(tenantId, "key-1")).thenReturn(Optional.empty());
+
+        // Owner without QR -> 400 PAYMENT_OWNER_QR_MISSING
+        when(users.findById(ownerId)).thenReturn(Optional.of(ownerWithoutQr));
+        var input = new CreatePaymentRequest(
+                contractId, PaymentTransaction.Type.DEPOSIT, null, BigDecimal.valueOf(3_000_000), "Đặt cọc", "key-1");
+        assertThatThrownBy(() -> service().create(tenantId, input))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.PAYMENT_OWNER_QR_MISSING);
+
+        // Owner with QR -> 201 PENDING_CONFIRMATION with BANK_QR and paymentQrUrl
+        when(users.findById(ownerId)).thenReturn(Optional.of(ownerWithQr));
         when(payments.existsByContractIdAndTypeAndStatus(
                 contractId, PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)).thenReturn(false);
         when(payments.existsByContractIdAndTypeAndStatus(
-                contractId, PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.PENDING)).thenReturn(false);
+                contractId, PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.PENDING_CONFIRMATION))
+                .thenReturn(false);
         when(payments.saveAndFlush(any(PaymentTransaction.class))).thenAnswer(inv -> {
             PaymentTransaction tx = inv.getArgument(0);
             ReflectionTestUtils.setField(tx, "id", UUID.randomUUID());
             return tx;
         });
+        when(paymentQrs.publicUrl(qrId)).thenReturn("http://127.0.0.1:8080/api/v1/payment-qrs/" + qrId);
 
-        var input = new CreatePaymentRequest(
-                contractId, PaymentTransaction.Type.DEPOSIT, null, BigDecimal.valueOf(3_000_000), "Đặt cọc", "key-1");
-        var first = service().create(tenantId, input, "127.0.0.1");
-
+        var first = service().create(tenantId, input);
         assertThat(first.created()).isTrue();
-        assertThat(first.transaction().status()).isEqualTo("PENDING");
-        assertThat(first.transaction().paymentUrl())
-                .startsWith("https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?")
-                .contains("vnp_SecureHash=");
+        assertThat(first.transaction().status()).isEqualTo("PENDING_CONFIRMATION");
+        assertThat(first.transaction().provider()).isEqualTo("BANK_QR");
+        assertThat(first.transaction().paymentQrUrl()).endsWith("/" + qrId);
 
-        // Retry with same idempotencyKey returns existing transaction without inserting again
+        // Retry with same idempotencyKey returns same transaction
         PaymentTransaction existing = new PaymentTransaction();
         ReflectionTestUtils.setField(existing, "id", first.transaction().id());
         existing.setPayerId(tenantId);
         existing.setRecipientId(ownerId);
         existing.setContractId(contractId);
         existing.setListingId(listingId);
+        existing.setPaymentQrId(qrId);
         existing.setType(PaymentTransaction.Type.DEPOSIT);
         existing.setAmount(BigDecimal.valueOf(3_000_000));
         existing.setDescription("Đặt cọc");
-        existing.setStatus(PaymentTransaction.Status.PENDING);
+        existing.setStatus(PaymentTransaction.Status.PENDING_CONFIRMATION);
+        existing.setProvider("BANK_QR");
         existing.setIdempotencyKey("key-1");
         existing.setProviderRef(first.transaction().providerRef());
-        existing.setPaymentUrl(first.transaction().paymentUrl());
 
         when(payments.findByPayerIdAndIdempotencyKey(tenantId, "key-1")).thenReturn(Optional.of(existing));
-        var second = service().create(tenantId, input, "127.0.0.1");
+        var second = service().create(tenantId, input);
         assertThat(second.created()).isFalse();
         assertThat(second.transaction().id()).isEqualTo(first.transaction().id());
 
-        // Different amount with same idempotencyKey returns 409 conflict
+        // Different amount with same idempotencyKey -> 409 PAYMENT_IDEMPOTENCY_CONFLICT
         var conflictInput = new CreatePaymentRequest(
                 contractId, PaymentTransaction.Type.DEPOSIT, null, BigDecimal.valueOf(5_000_000), "Khác", "key-1");
-        assertThatThrownBy(() -> service().create(tenantId, conflictInput, "127.0.0.1"))
+        assertThatThrownBy(() -> service().create(tenantId, conflictInput))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.PAYMENT_IDEMPOTENCY_CONFLICT);
 
-        // New idempotencyKey while DEPOSIT is PENDING is blocked with 409 PAYMENT_PENDING_EXISTS
+        // New key while PENDING_CONFIRMATION exists -> 409 PAYMENT_PENDING_EXISTS
         when(payments.findByPayerIdAndIdempotencyKey(tenantId, "key-2")).thenReturn(Optional.empty());
         when(payments.existsByContractIdAndTypeAndStatus(
-                contractId, PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.PENDING)).thenReturn(true);
-        var secondDeposit = new CreatePaymentRequest(
-                contractId, PaymentTransaction.Type.DEPOSIT, null, BigDecimal.valueOf(3_000_000), "Đặt cọc 2", "key-2");
-        assertThatThrownBy(() -> service().create(tenantId, secondDeposit, "127.0.0.1"))
+                contractId, PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.PENDING_CONFIRMATION))
+                .thenReturn(true);
+        var dupDeposit = new CreatePaymentRequest(
+                contractId, PaymentTransaction.Type.DEPOSIT, null, BigDecimal.valueOf(3_000_000), "Cọc 2", "key-2");
+        assertThatThrownBy(() -> service().create(tenantId, dupDeposit))
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.PAYMENT_PENDING_EXISTS);
     }
 
     @Test
-    void invoicePaymentRequiresMatchingInvoiceUsesInvoiceTotalAndMarksInvoicePaidOnCallback() {
+    void invoiceQrPaymentTransitionsPendingThenNotReceivedThenPaidWithCanonicalLockOrder() {
         UUID ownerId = UUID.randomUUID();
         UUID tenantId = UUID.randomUUID();
         UUID listingId = UUID.randomUUID();
         UUID contractId = UUID.randomUUID();
         UUID invoiceId = UUID.randomUUID();
+        UUID qrId = UUID.randomUUID();
 
         RentalContract contract = contract(contractId, listingId, tenantId, BigDecimal.valueOf(2_500_000));
         Listing listing = listing(listingId, ownerId, "Phòng trọ");
-        Invoice invoice = invoice(invoiceId, contractId, "2026-12", BigDecimal.valueOf(2_765_000));
+        User owner = user(ownerId, "Chủ phòng", "+84912345678", qrId);
+        User tenant = user(tenantId, "Người thuê", null, null);
+        Invoice invoice = invoice(invoiceId, contractId, "2026-12", BigDecimal.valueOf(2_765_000), qrId);
 
         when(contracts.lockById(contractId)).thenReturn(Optional.of(contract));
         when(listings.findById(listingId)).thenReturn(Optional.of(listing));
-
-        // Missing invoiceId -> 400 VALIDATION_ERROR
-        var missingInvoice = new CreatePaymentRequest(
-                contractId, PaymentTransaction.Type.INVOICE, null, null, null, "inv-key-missing");
-        assertThatThrownBy(() -> service().create(tenantId, missingInvoice, "127.0.0.1"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(ex -> ((BusinessException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.VALIDATION_ERROR);
-
-        // Invoice belonging to another contract -> 404 INVOICE_NOT_FOUND
-        UUID otherInvoiceId = UUID.randomUUID();
-        Invoice otherInvoice = invoice(otherInvoiceId, UUID.randomUUID(), "2026-12", BigDecimal.valueOf(2_765_000));
-        when(invoices.lockById(otherInvoiceId)).thenReturn(Optional.of(otherInvoice));
-        var foreignInvoice = new CreatePaymentRequest(
-                contractId, PaymentTransaction.Type.INVOICE, otherInvoiceId, null, null, "inv-key-other");
-        assertThatThrownBy(() -> service().create(tenantId, foreignInvoice, "127.0.0.1"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(ex -> ((BusinessException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.INVOICE_NOT_FOUND);
-
-        // Mismatched amount -> 400 VALIDATION_ERROR
+        when(users.findById(ownerId)).thenReturn(Optional.of(owner));
+        when(users.findById(tenantId)).thenReturn(Optional.of(tenant));
         when(invoices.lockById(invoiceId)).thenReturn(Optional.of(invoice));
-        var wrongAmount = new CreatePaymentRequest(
-                contractId, PaymentTransaction.Type.INVOICE, invoiceId, BigDecimal.valueOf(2_500_000), null, "inv-key-bad");
-        assertThatThrownBy(() -> service().create(tenantId, wrongAmount, "127.0.0.1"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(ex -> ((BusinessException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.VALIDATION_ERROR);
-
-        // Omitted amount resolves authoritative invoice total (2.765.000, NOT 2.500.000 room rent)
         when(payments.findByPayerIdAndIdempotencyKey(tenantId, "inv-key-1")).thenReturn(Optional.empty());
         when(payments.existsByInvoiceIdAndStatus(invoiceId, PaymentTransaction.Status.SUCCEEDED)).thenReturn(false);
-        when(payments.existsByInvoiceIdAndStatus(invoiceId, PaymentTransaction.Status.PENDING)).thenReturn(false);
+        when(payments.existsByInvoiceIdAndStatus(invoiceId, PaymentTransaction.Status.PENDING_CONFIRMATION))
+                .thenReturn(false);
+        UUID txId = UUID.randomUUID();
         when(payments.saveAndFlush(any(PaymentTransaction.class))).thenAnswer(inv -> {
-            PaymentTransaction saved = inv.getArgument(0);
-            ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
-            return saved;
+            PaymentTransaction tx = inv.getArgument(0);
+            ReflectionTestUtils.setField(tx, "id", txId);
+            return tx;
         });
 
-        var createInvoiceTx = new CreatePaymentRequest(
-                contractId, PaymentTransaction.Type.INVOICE, invoiceId, null, null, "inv-key-1");
-        var created = service().create(tenantId, createInvoiceTx, "127.0.0.1");
+        // Tenant marks invoice paid (omitted amount -> resolves authoritative 2.765.000)
+        var created = service().create(tenantId, new CreatePaymentRequest(
+                contractId, PaymentTransaction.Type.INVOICE, invoiceId, null, null, "inv-key-1"));
         assertThat(created.created()).isTrue();
         assertThat(created.transaction().amount()).isEqualByComparingTo("2765000");
-        assertThat(created.transaction().invoiceId()).isEqualTo(invoiceId);
+        assertThat(created.transaction().status()).isEqualTo("PENDING_CONFIRMATION");
+        assertThat(invoice.getStatus()).isEqualTo(Invoice.Status.PENDING_CONFIRMATION);
+        assertThat(invoice.getPaymentReportedAt()).isNotNull();
 
-        // Callback locks contracts -> invoices -> payments and updates Invoice to PAID + paidAt
         PaymentTransaction tx = new PaymentTransaction();
-        ReflectionTestUtils.setField(tx, "id", created.transaction().id());
+        ReflectionTestUtils.setField(tx, "id", txId);
+        tx.setPayerId(tenantId);
+        tx.setRecipientId(ownerId);
         tx.setContractId(contractId);
         tx.setInvoiceId(invoiceId);
         tx.setListingId(listingId);
+        tx.setPaymentQrId(qrId);
         tx.setType(PaymentTransaction.Type.INVOICE);
         tx.setAmount(BigDecimal.valueOf(2_765_000));
-        tx.setStatus(PaymentTransaction.Status.PENDING);
-        tx.setProviderRef("RFU_INV_1");
+        tx.setStatus(PaymentTransaction.Status.PENDING_CONFIRMATION);
 
+        when(payments.findTargetById(txId)).thenReturn(Optional.of(target(contractId, invoiceId)));
+        when(payments.lockById(txId)).thenReturn(Optional.of(tx));
+
+        // Tenant cannot confirm own payment -> 403
+        assertThatThrownBy(() -> service().confirm(tenantId, txId))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        // Owner marks NOT_RECEIVED with feedback
+        var rejected = service().reject(ownerId, txId, "Chưa thấy tiền vào VCB");
+        assertThat(rejected.status()).isEqualTo("NOT_RECEIVED");
+        assertThat(invoice.getStatus()).isEqualTo(Invoice.Status.NOT_RECEIVED);
+        assertThat(invoice.getPaymentFeedback()).isEqualTo("Chưa thấy tiền vào VCB");
+
+        // Owner later confirms PAID (canonical lock order: contracts -> invoices -> payments)
         clearInvocations(contracts, invoices, payments);
-        when(payments.findCallbackTargetByProviderRef("RFU_INV_1"))
-                .thenReturn(Optional.of(callbackTarget(contractId, invoiceId)));
-        when(payments.lockByProviderRef("RFU_INV_1")).thenReturn(Optional.of(tx));
-
-        Map<String, String> signed = signer.buildSignedCallbackParams(
-                "RFU_INV_1", BigDecimal.valueOf(2_765_000), "00", "14567890");
-        var callbackResult = service().handleVnpayCallback(signed);
-        assertThat(callbackResult.rspCode()).isEqualTo("00");
-        assertThat(callbackResult.transaction().status()).isEqualTo("SUCCEEDED");
+        var confirmed = service().confirm(ownerId, txId);
+        assertThat(confirmed.status()).isEqualTo("SUCCEEDED");
         assertThat(invoice.getStatus()).isEqualTo(Invoice.Status.PAID);
         assertThat(invoice.getPaidAt()).isNotNull();
 
         InOrder order = inOrder(contracts, invoices, payments);
         order.verify(contracts).lockById(contractId);
         order.verify(invoices).lockById(invoiceId);
-        order.verify(payments).lockByProviderRef("RFU_INV_1");
-        order.verify(invoices).flush();
-        order.verify(payments).flush();
-    }
+        order.verify(payments).lockById(txId);
 
-    @Test
-    void vnpayCallbackRejectsTamperedSignatureAndNeverRecordsSecondSucceededDeposit() {
-        UUID contractId = UUID.randomUUID();
-        UUID listingId = UUID.randomUUID();
-        PaymentTransaction tx = new PaymentTransaction();
-        ReflectionTestUtils.setField(tx, "id", UUID.randomUUID());
-        tx.setContractId(contractId);
-        tx.setListingId(listingId);
-        tx.setType(PaymentTransaction.Type.DEPOSIT);
-        tx.setAmount(BigDecimal.valueOf(3_000_000));
-        tx.setStatus(PaymentTransaction.Status.PENDING);
-        tx.setProviderRef("RFU_DUP_DEP");
-
-        // Invalid signature -> 97
-        var bad = service().handleVnpayCallback(Map.of(
-                "vnp_TxnRef", "RFU_DUP_DEP",
-                "vnp_Amount", "300000000",
-                "vnp_ResponseCode", "00",
-                "vnp_SecureHash", "tampered"));
-        assertThat(bad.rspCode()).isEqualTo("97");
-        verify(payments, never()).flush();
-
-        // Even if a duplicate PENDING deposit callback arrives, contract lock + SUCCEEDED check rejects it
-        when(payments.findCallbackTargetByProviderRef("RFU_DUP_DEP"))
-                .thenReturn(Optional.of(callbackTarget(contractId, null)));
-        when(contracts.lockById(contractId)).thenReturn(Optional.empty());
-        when(payments.lockByProviderRef("RFU_DUP_DEP")).thenReturn(Optional.of(tx));
-        when(listings.findById(listingId)).thenReturn(Optional.empty());
-        when(payments.existsByContractIdAndTypeAndStatus(
-                contractId, PaymentTransaction.Type.DEPOSIT, PaymentTransaction.Status.SUCCEEDED)).thenReturn(true);
-
-        Map<String, String> signed = signer.buildSignedCallbackParams(
-                "RFU_DUP_DEP", BigDecimal.valueOf(3_000_000), "00", "999999");
-        var rejected = service().handleVnpayCallback(signed);
-        assertThat(rejected.rspCode()).isEqualTo("02");
-        assertThat(rejected.transaction().status()).isEqualTo("FAILED");
+        // Cannot reject an already confirmed payment
+        assertThatThrownBy(() -> service().reject(ownerId, txId, "Late reject"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_STATUS_TRANSITION);
     }
 
     private PaymentService service() {
-        return new PaymentServiceImpl(payments, contracts, invoices, listings, signer);
+        return new PaymentServiceImpl(payments, contracts, invoices, listings, users, paymentQrs, invoiceMapper);
     }
 
-    private RentalContract contract(UUID id, UUID listingId, UUID tenantId, BigDecimal rent) {
-        RentalContract c = new RentalContract();
-        ReflectionTestUtils.setField(c, "id", id);
-        c.setListingId(listingId);
-        c.setTenantId(tenantId);
-        c.setStartsOn(LocalDate.of(2026, 12, 1));
-        c.setMonthlyRent(rent);
-        return c;
-    }
-
-    private Invoice invoice(UUID id, UUID contractId, String billingMonth, BigDecimal totalAmount) {
-        Invoice inv = new Invoice();
-        ReflectionTestUtils.setField(inv, "id", id);
-        inv.setContractId(contractId);
-        inv.setBillingMonth(billingMonth);
-        inv.setTotalAmount(totalAmount);
-        inv.setStatus(Invoice.Status.UNPAID);
-        return inv;
-    }
-
-    private PaymentTransactionRepository.CallbackTarget callbackTarget(UUID contractId, UUID invoiceId) {
-        return new PaymentTransactionRepository.CallbackTarget() {
+    private PaymentTransactionRepository.TransactionTarget target(UUID contractId, UUID invoiceId) {
+        return new PaymentTransactionRepository.TransactionTarget() {
             @Override
             public UUID getContractId() {
                 return contractId;
@@ -305,11 +238,41 @@ class PaymentServiceTest {
         };
     }
 
+    private RentalContract contract(UUID id, UUID listingId, UUID tenantId, BigDecimal rent) {
+        RentalContract c = new RentalContract();
+        ReflectionTestUtils.setField(c, "id", id);
+        c.setListingId(listingId);
+        c.setTenantId(tenantId);
+        c.setStartsOn(LocalDate.of(2026, 12, 1));
+        c.setMonthlyRent(rent);
+        return c;
+    }
+
+    private Invoice invoice(UUID id, UUID contractId, String billingMonth, BigDecimal totalAmount, UUID qrId) {
+        Invoice inv = new Invoice();
+        ReflectionTestUtils.setField(inv, "id", id);
+        inv.setContractId(contractId);
+        inv.setBillingMonth(billingMonth);
+        inv.setTotalAmount(totalAmount);
+        inv.setPaymentQrId(qrId);
+        inv.setStatus(Invoice.Status.UNPAID);
+        return inv;
+    }
+
     private Listing listing(UUID id, UUID ownerId, String title) {
         Listing l = new Listing();
         ReflectionTestUtils.setField(l, "id", id);
         l.setOwnerId(ownerId);
         l.setTitle(title);
         return l;
+    }
+
+    private User user(UUID id, String fullName, String phone, UUID paymentQrId) {
+        User u = new User();
+        ReflectionTestUtils.setField(u, "id", id);
+        u.setFullName(fullName);
+        u.setPhone(phone);
+        u.setPaymentQrId(paymentQrId);
+        return u;
     }
 }

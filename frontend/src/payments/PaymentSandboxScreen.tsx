@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -18,6 +19,7 @@ import { invoiceApi } from '../listings/invoiceApi';
 import type { Invoice } from '../listings/invoiceApi';
 import { paymentApi } from './paymentApi';
 import type {
+  ContractPaymentQrInfo,
   PaymentStatus,
   PaymentTransaction,
   PaymentType,
@@ -30,14 +32,15 @@ type Props = {
   defaultAmount?: number;
   initialInvoiceId?: string | null;
   initialTransaction?: PaymentTransaction | null;
+  ownerMode?: boolean;
   onBack: () => void;
   onExpired: () => void;
 };
 
 const statusLabels: Record<PaymentStatus, string> = {
-  PENDING: 'Đang chờ thanh toán',
-  SUCCEEDED: 'Thành công',
-  FAILED: 'Thất bại',
+  PENDING_CONFIRMATION: 'Đang chờ chủ phòng xác nhận',
+  SUCCEEDED: 'Đã xác nhận',
+  NOT_RECEIVED: 'Chưa nhận được tiền',
 };
 
 const typeLabels: Record<PaymentType, string> = {
@@ -60,6 +63,7 @@ export default function PaymentSandboxScreen({
   defaultAmount,
   initialInvoiceId = null,
   initialTransaction = null,
+  ownerMode = false,
   onBack,
   onExpired,
 }: Props) {
@@ -79,6 +83,7 @@ export default function PaymentSandboxScreen({
   const [description, setDescription] = useState(
     initialTransaction?.description ?? '',
   );
+  const [rejectNote, setRejectNote] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(
     () => initialTransaction?.idempotencyKey ?? createKey('pay'),
   );
@@ -87,6 +92,7 @@ export default function PaymentSandboxScreen({
   );
   const [history, setHistory] = useState<PaymentTransaction[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [qrInfo, setQrInfo] = useState<ContractPaymentQrInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -94,15 +100,23 @@ export default function PaymentSandboxScreen({
   const mounted = useRef(false);
   const pending = useRef(false);
 
-  const unpaidInvoices = useMemo(
-    () => invoices.filter(item => item.status === 'UNPAID'),
+  const payableInvoices = useMemo(
+    () =>
+      invoices.filter(
+        item => item.status === 'UNPAID' || item.status === 'NOT_RECEIVED',
+      ),
     [invoices],
   );
 
   const selectedInvoice = useMemo(
-    () => unpaidInvoices.find(item => item.id === selectedInvoiceId) ?? null,
-    [selectedInvoiceId, unpaidInvoices],
+    () => payableInvoices.find(item => item.id === selectedInvoiceId) ?? null,
+    [payableInvoices, selectedInvoiceId],
   );
+
+  const activeQrUrl =
+    type === 'INVOICE'
+      ? (selectedInvoice?.paymentQrUrl ?? qrInfo?.ownerPaymentQrUrl ?? null)
+      : (qrInfo?.ownerPaymentQrUrl ?? null);
 
   const run = useCallback(
     async (action: () => Promise<void>) => {
@@ -135,19 +149,33 @@ export default function PaymentSandboxScreen({
       paymentApi.forContract(token, contractId),
       invoiceApi.forContract(token, contractId),
     ]);
+    let contractQr: ContractPaymentQrInfo | null = null;
+    try {
+      contractQr = await paymentApi.contractQrInfo(token, contractId);
+    } catch (qrError) {
+      if (qrError instanceof ApiError && qrError.status === 401) {
+        throw qrError;
+      }
+    }
     if (!mounted.current) return;
     setHistory(rows);
     setInvoices(contractInvoices);
-    const unpaid = contractInvoices.filter(item => item.status === 'UNPAID');
+    setQrInfo(contractQr);
+    if (contractQr && defaultAmount === undefined && !initialTransaction) {
+      setAmount(prev => (prev === '3000000' ? String(contractQr.monthlyRent) : prev));
+    }
+    const payable = contractInvoices.filter(
+      item => item.status === 'UNPAID' || item.status === 'NOT_RECEIVED',
+    );
     setSelectedInvoiceId(current => {
-      if (current && unpaid.some(item => item.id === current)) return current;
-      return unpaid[0]?.id ?? '';
+      if (current && payable.some(item => item.id === current)) return current;
+      return payable[0]?.id ?? '';
     });
     setCurrentTx(previous => {
-      if (!previous) return null;
+      if (!previous) return ownerMode ? (rows[0] ?? null) : null;
       return rows.find(item => item.id === previous.id) ?? previous;
     });
-  }, [contractId, token]);
+  }, [contractId, defaultAmount, initialTransaction, ownerMode, token]);
 
   const loadHistory = useCallback(
     () => run(fetchContractState),
@@ -173,10 +201,14 @@ export default function PaymentSandboxScreen({
     return () => subscription.remove();
   }, [onBack]);
 
-  function createPayment() {
+  function submitPaidNotification() {
     if (type === 'INVOICE') {
       if (!selectedInvoice) {
-        setError('Vui lòng chọn một hóa đơn chưa thanh toán.');
+        setError('Vui lòng chọn một hóa đơn cần thanh toán.');
+        return;
+      }
+      if (!activeQrUrl) {
+        setError('Chủ phòng chưa tải lên mã QR nhận tiền. Vui lòng liên hệ chủ phòng.');
         return;
       }
       run(async () => {
@@ -191,16 +223,25 @@ export default function PaymentSandboxScreen({
         if (!mounted.current) return;
         setCurrentTx(tx);
         setHistory(previous => [tx, ...previous.filter(item => item.id !== tx.id)]);
-        setNotice(
-          `Giao dịch ${tx.providerRef} đang ở trạng thái ${statusLabels[tx.status]}.`,
+        setInvoices(previous =>
+          previous.map(inv =>
+            inv.id === selectedInvoice.id
+              ? { ...inv, status: 'PENDING_CONFIRMATION', paymentFeedback: null }
+              : inv,
+          ),
         );
+        setNotice('Đã báo thanh toán. Đang chờ chủ phòng xác nhận.');
       });
       return;
     }
 
+    if (!activeQrUrl) {
+      setError('Chủ phòng chưa tải lên mã QR nhận tiền. Vui lòng liên hệ chủ phòng.');
+      return;
+    }
     const trimmed = amount.trim();
     if (!/^[1-9]\d{3,13}$/.test(trimmed)) {
-      setError('Số tiền thanh toán phải là số nguyên từ 1.000 đ trở lên.');
+      setError('Số tiền đặt cọc phải là số nguyên từ 1.000 đ trở lên.');
       return;
     }
     run(async () => {
@@ -214,9 +255,7 @@ export default function PaymentSandboxScreen({
       if (!mounted.current) return;
       setCurrentTx(tx);
       setHistory(previous => [tx, ...previous.filter(item => item.id !== tx.id)]);
-      setNotice(
-        `Giao dịch ${tx.providerRef} đang ở trạng thái ${statusLabels[tx.status]}.`,
-      );
+      setNotice('Đã báo thanh toán đặt cọc. Đang chờ chủ phòng xác nhận.');
     });
   }
 
@@ -242,43 +281,62 @@ export default function PaymentSandboxScreen({
     });
   }
 
-  function openVnpayPage(tx: PaymentTransaction) {
-    Linking.openURL(tx.paymentUrl).catch(() => {
-      if (mounted.current) {
-        setError('Không thể mở trình duyệt cho trang VNPay Sandbox.');
+  function confirmTransaction(tx: PaymentTransaction) {
+    run(async () => {
+      const updated = await paymentApi.confirm(token, tx.id);
+      if (!mounted.current) return;
+      setCurrentTx(updated);
+      setHistory(previous =>
+        previous.map(item => (item.id === updated.id ? updated : item)),
+      );
+      if (updated.invoiceId) {
+        const refreshed = await invoiceApi.forContract(token, contractId);
+        if (mounted.current) setInvoices(refreshed);
       }
+      setNotice('Đã xác nhận hoàn tất giao dịch.');
     });
   }
 
-  function simulateResult(tx: PaymentTransaction, responseCode: string) {
-    if (tx.simulationEnabled !== true) return;
+  function rejectTransaction(tx: PaymentTransaction) {
     run(async () => {
-      const updated = await paymentApi.simulateVnpayCallback(
+      const updated = await paymentApi.reject(
         token,
         tx.id,
-        responseCode,
+        rejectNote.trim() || undefined,
       );
       if (!mounted.current) return;
       setCurrentTx(updated);
       setHistory(previous =>
         previous.map(item => (item.id === updated.id ? updated : item)),
       );
-      if (updated.status === 'SUCCEEDED' && updated.type === 'INVOICE') {
-        const refreshedInvoices = await invoiceApi.forContract(token, contractId);
-        if (mounted.current) {
-          setInvoices(refreshedInvoices);
-          const unpaid = refreshedInvoices.filter(item => item.status === 'UNPAID');
-          setSelectedInvoiceId(current => {
-            if (current && unpaid.some(item => item.id === current)) return current;
-            return unpaid[0]?.id ?? '';
-          });
-        }
+      setRejectNote('');
+      if (updated.invoiceId) {
+        const refreshed = await invoiceApi.forContract(token, contractId);
+        if (mounted.current) setInvoices(refreshed);
       }
-      if (!mounted.current) return;
-      setNotice(
-        `Trạng thái giao dịch ${updated.providerRef}: ${statusLabels[updated.status]}.`,
-      );
+      setNotice('Đã ghi nhận chưa nhận được tiền.');
     });
+  }
+
+  function callOwner(phone: string) {
+    Linking.openURL(`tel:${phone}`).catch(() => {
+      if (mounted.current) {
+        setError('Không thể mở ứng dụng gọi điện.');
+      }
+    });
+  }
+
+  function resubmitAfterNotReceived(tx: PaymentTransaction) {
+    setType(tx.type);
+    if (tx.invoiceId) {
+      setSelectedInvoiceId(tx.invoiceId);
+    }
+    setAmount(String(tx.amount));
+    setDescription(tx.description || '');
+    setIdempotencyKey(createKey('pay'));
+    setCurrentTx(null);
+    setError('');
+    setNotice('');
   }
 
   function startNewAttempt() {
@@ -287,6 +345,8 @@ export default function PaymentSandboxScreen({
     setError('');
     setNotice('');
   }
+
+  const ownerPhone = currentTx?.recipientPhone ?? qrInfo?.ownerPhone ?? null;
 
   return (
     <KeyboardAvoidingView
@@ -304,10 +364,9 @@ export default function PaymentSandboxScreen({
           secondary
         />
         <Text accessibilityRole="header" style={styles.title}>
-          Thanh toán & Đặt cọc
+          {ownerMode ? 'Xác nhận thanh toán & đặt cọc' : 'Thanh toán & Đặt cọc (QR)'}
         </Text>
         <Text style={styles.subtitle}>{title}</Text>
-        <Text style={styles.sandbox}>Môi trường thử nghiệm VNPay. Không chuyển tiền thật.</Text>
 
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -329,7 +388,7 @@ export default function PaymentSandboxScreen({
                 style={[
                   styles.badge,
                   currentTx.status === 'SUCCEEDED' && styles.badgeSuccess,
-                  currentTx.status === 'FAILED' && styles.badgeFailed,
+                  currentTx.status === 'NOT_RECEIVED' && styles.badgeFailed,
                 ]}
               >
                 {statusLabels[currentTx.status]}
@@ -337,82 +396,121 @@ export default function PaymentSandboxScreen({
             </View>
             <Text style={styles.amount}>{vnd(currentTx.amount)}</Text>
             <Text style={styles.muted}>{`Mã giao dịch: ${currentTx.providerRef}`}</Text>
-            <Text style={styles.muted}>{`Cổng: ${currentTx.provider}`}</Text>
+            {currentTx.payerName ? (
+              <Text style={styles.muted}>{`Người chuyển: ${currentTx.payerName}`}</Text>
+            ) : null}
+            {currentTx.recipientName ? (
+              <Text style={styles.muted}>{`Chủ phòng: ${currentTx.recipientName}`}</Text>
+            ) : null}
             {currentTx.description ? (
               <Text style={styles.muted}>{`Nội dung: ${currentTx.description}`}</Text>
             ) : null}
-            {currentTx.vnpTransactionNo ? (
-              <Text style={styles.muted}>{`Mã VNPay: ${currentTx.vnpTransactionNo}`}</Text>
-            ) : null}
-            {currentTx.failureReason ? (
-              <Text style={styles.error}>{currentTx.failureReason}</Text>
+            {currentTx.paymentQrUrl ? (
+              <Image
+                accessibilityLabel="Mã QR chuyển khoản của giao dịch"
+                source={{ uri: currentTx.paymentQrUrl }}
+                style={styles.qrImage}
+                resizeMode="contain"
+              />
             ) : null}
 
-            {currentTx.status === 'PENDING' ? (
+            {currentTx.status === 'PENDING_CONFIRMATION' ? (
+              ownerMode ? (
+                <>
+                  <Text style={styles.pendingBanner}>
+                    Người thuê báo đã chuyển khoản. Kiểm tra tài khoản ngân hàng rồi xác nhận bên dưới.
+                  </Text>
+                  <TextInput
+                    accessibilityLabel="Ghi chú chưa nhận được tiền"
+                    placeholder="Ghi chú nếu chưa nhận được tiền (tùy chọn)"
+                    placeholderTextColor={colors.muted}
+                    style={styles.input}
+                    value={rejectNote}
+                    onChangeText={setRejectNote}
+                    editable={!busy}
+                  />
+                  <ActionButton
+                    label="Hoàn tất"
+                    onPress={() => confirmTransaction(currentTx)}
+                    disabled={busy}
+                  />
+                  <ActionButton
+                    label="Chưa nhận được tiền"
+                    onPress={() => rejectTransaction(currentTx)}
+                    disabled={busy}
+                    secondary
+                  />
+                </>
+              ) : (
+                <>
+                  <Text style={styles.pendingBanner}>
+                    Đang chờ chủ phòng kiểm tra tài khoản và xác nhận đã nhận tiền.
+                  </Text>
+                  <ActionButton
+                    label="Gửi lại yêu cầu (kiểm tra chống trùng)"
+                    onPress={() => retrySelectedTransaction(currentTx)}
+                    disabled={busy}
+                    secondary
+                  />
+                  <ActionButton
+                    label="Kiểm tra lại trạng thái"
+                    onPress={loadHistory}
+                    disabled={busy}
+                    secondary
+                  />
+                </>
+              )
+            ) : currentTx.status === 'NOT_RECEIVED' ? (
               <>
-                <ActionButton
-                  label="Mở trang VNPay Sandbox"
-                  onPress={() => openVnpayPage(currentTx)}
-                  disabled={busy}
-                />
-                <ActionButton
-                  label="Gửi lại yêu cầu (kiểm tra chống trùng)"
-                  onPress={() => retrySelectedTransaction(currentTx)}
-                  disabled={busy}
-                  secondary
-                />
-                <ActionButton
-                  label="Kiểm tra lại trạng thái"
-                  onPress={loadHistory}
-                  disabled={busy}
-                  secondary
-                />
-                {currentTx.simulationEnabled === true && (
+                <View style={styles.rejectBox}>
+                  <Text style={styles.rejectTitle}>Chủ phòng chưa nhận được tiền</Text>
+                  <Text style={styles.rejectText}>
+                    {currentTx.failureReason ||
+                      'Chủ phòng chưa nhận được tiền. Vui lòng liên hệ chủ phòng để kiểm tra lại.'}
+                  </Text>
+                </View>
+                {ownerMode ? (
+                  <ActionButton
+                    label="Hoàn tất"
+                    onPress={() => confirmTransaction(currentTx)}
+                    disabled={busy}
+                  />
+                ) : (
                   <>
-                    <View style={styles.divider} />
-                    <Text style={styles.muted}>
-                      Mô phỏng phản hồi VNPay Sandbox (khi test nội bộ):
-                    </Text>
+                    {ownerPhone ? (
+                      <ActionButton
+                        label={`Gọi chủ phòng (${ownerPhone})`}
+                        onPress={() => callOwner(ownerPhone)}
+                        disabled={busy}
+                        secondary
+                      />
+                    ) : null}
                     <ActionButton
-                      label="Xác nhận VNPay thành công"
-                      onPress={() => simulateResult(currentTx, '00')}
+                      label="Gửi lại xác nhận đã thanh toán"
+                      onPress={() => resubmitAfterNotReceived(currentTx)}
                       disabled={busy}
-                    />
-                    <ActionButton
-                      label="Xác nhận VNPay thất bại"
-                      onPress={() => simulateResult(currentTx, '24')}
-                      disabled={busy}
-                      secondary
                     />
                   </>
                 )}
               </>
             ) : (
               <>
-                {currentTx.simulationEnabled === true && (
+                <Text style={styles.successBanner}>
+                  Giao dịch đã được chủ phòng xác nhận hoàn tất.
+                </Text>
+                {!ownerMode ? (
                   <ActionButton
-                    label="Gửi lại phản hồi trùng (kiểm tra idempotent)"
-                    onPress={() =>
-                      simulateResult(
-                        currentTx,
-                        currentTx.status === 'SUCCEEDED' ? '00' : '24',
-                      )
-                    }
+                    label="Tạo giao dịch mới"
+                    onPress={startNewAttempt}
                     disabled={busy}
-                    secondary
                   />
-                )}
-                <ActionButton
-                  label="Tạo giao dịch mới"
-                  onPress={startNewAttempt}
-                  disabled={busy}
-                />
+                ) : null}
               </>
             )}
           </View>
-        ) : (
+        ) : !ownerMode ? (
           <View style={styles.card}>
-            <Text style={styles.section}>Khởi tạo giao dịch VNPay Sandbox</Text>
+            <Text style={styles.section}>Chuyển khoản qua mã QR chủ phòng</Text>
             <View style={styles.typeRow}>
               {(['DEPOSIT', 'INVOICE'] as const).map(item => {
                 const selected = type === item;
@@ -444,13 +542,13 @@ export default function PaymentSandboxScreen({
 
             {type === 'INVOICE' ? (
               <View style={styles.field}>
-                <Text style={styles.label}>Chọn hóa đơn chưa thanh toán</Text>
-                {unpaidInvoices.length === 0 ? (
+                <Text style={styles.label}>Chọn hóa đơn cần thanh toán</Text>
+                {payableInvoices.length === 0 ? (
                   <Text style={styles.muted}>
-                    Chưa có hóa đơn chưa thanh toán cho hợp đồng này.
+                    Chưa có hóa đơn cần thanh toán cho hợp đồng này.
                   </Text>
                 ) : (
-                  unpaidInvoices.map(inv => {
+                  payableInvoices.map(inv => {
                     const isSelected = selectedInvoice?.id === inv.id;
                     return (
                       <Pressable
@@ -474,7 +572,7 @@ export default function PaymentSandboxScreen({
                             isSelected && styles.choiceTextSelected,
                           ]}
                         >
-                          {`Kỳ ${inv.billingMonth} · ${vnd(inv.totalAmount)}`}
+                          {`Kỳ ${inv.billingMonth} · ${vnd(inv.totalAmount)}${inv.status === 'NOT_RECEIVED' ? ' (Chưa nhận được tiền)' : ''}`}
                         </Text>
                         <Text
                           style={[
@@ -490,7 +588,7 @@ export default function PaymentSandboxScreen({
                 )}
                 {selectedInvoice ? (
                   <Text style={styles.amountSmall}>
-                    {`Tổng thanh toán: ${vnd(selectedInvoice.totalAmount)}`}
+                    {`Tổng cần chuyển: ${vnd(selectedInvoice.totalAmount)}`}
                   </Text>
                 ) : null}
               </View>
@@ -513,11 +611,34 @@ export default function PaymentSandboxScreen({
               </View>
             )}
 
+            <View style={styles.qrBox}>
+              <Text style={styles.label}>
+                {`Mã QR nhận tiền${qrInfo?.ownerName ? ` · ${qrInfo.ownerName}` : ''}`}
+              </Text>
+              {activeQrUrl ? (
+                <>
+                  <Image
+                    accessibilityLabel="Mã QR nhận tiền của chủ phòng"
+                    source={{ uri: activeQrUrl }}
+                    style={styles.qrImage}
+                    resizeMode="contain"
+                  />
+                  <Text style={styles.muted}>
+                    Quét mã QR bằng ứng dụng ngân hàng, chuyển đúng số tiền rồi bấm nút “Tôi đã thanh toán” bên dưới.
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.error}>
+                  Chủ phòng chưa tải lên mã QR nhận tiền. Vui lòng liên hệ chủ phòng.
+                </Text>
+              )}
+            </View>
+
             <View style={styles.field}>
-              <Text style={styles.label}>Nội dung (tùy chọn)</Text>
+              <Text style={styles.label}>Nội dung chuyển khoản (tùy chọn)</Text>
               <TextInput
                 accessibilityLabel="Nội dung thanh toán"
-                placeholder="Ví dụ: Đặt cọc phòng tháng 12"
+                placeholder="Ví dụ: Chuyển tiền phòng tháng 12"
                 placeholderTextColor={colors.muted}
                 style={styles.input}
                 value={description}
@@ -526,10 +647,16 @@ export default function PaymentSandboxScreen({
               />
             </View>
             <ActionButton
-              label="Tạo giao dịch VNPay Sandbox"
-              onPress={createPayment}
-              disabled={busy || (type === 'INVOICE' && !selectedInvoice)}
+              label="Tôi đã thanh toán"
+              onPress={submitPaidNotification}
+              disabled={busy || !activeQrUrl || (type === 'INVOICE' && !selectedInvoice)}
             />
+          </View>
+        ) : (
+          <View style={styles.card}>
+            <Text style={styles.muted}>
+              Chưa có yêu cầu xác nhận thanh toán hoặc đặt cọc nào từ người thuê.
+            </Text>
           </View>
         )}
 
@@ -557,7 +684,7 @@ export default function PaymentSandboxScreen({
                   style={[
                     styles.badge,
                     item.status === 'SUCCEEDED' && styles.badgeSuccess,
-                    item.status === 'FAILED' && styles.badgeFailed,
+                    item.status === 'NOT_RECEIVED' && styles.badgeFailed,
                   ]}
                 >
                   {statusLabels[item.status]}
@@ -577,7 +704,6 @@ export default function PaymentSandboxScreen({
 }
 
 const styles = StyleSheet.create({
-  sandbox:{backgroundColor:'#FFF0D5',padding:14,borderRadius:12,color:'#864408',lineHeight:20,fontWeight:'600'},
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: 20, gap: 14, paddingBottom: 40 },
   title: { color: colors.ink, fontSize: 26, fontWeight: '800' },
@@ -626,6 +752,20 @@ const styles = StyleSheet.create({
   },
   invoiceOptionTitle: { color: colors.ink, fontSize: 14, fontWeight: '700' },
   invoiceOptionMeta: { color: colors.muted, fontSize: 12 },
+  qrBox: {
+    backgroundColor: colors.paper,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.line,
+    padding: 12,
+    gap: 8,
+  },
+  qrImage: {
+    width: '100%',
+    height: 240,
+    borderRadius: 12,
+    backgroundColor: colors.white,
+  },
   badge: {
     backgroundColor: '#FFF4E5',
     color: '#9A5B13',
@@ -638,6 +778,31 @@ const styles = StyleSheet.create({
   },
   badgeSuccess: { backgroundColor: colors.greenSoft, color: colors.greenDark },
   badgeFailed: { backgroundColor: '#FDECEC', color: '#A92827' },
+  pendingBanner: {
+    backgroundColor: '#FFF4E5',
+    color: '#9A5B13',
+    padding: 12,
+    borderRadius: 10,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 19,
+  },
+  successBanner: {
+    backgroundColor: colors.greenSoft,
+    color: colors.greenDark,
+    padding: 12,
+    borderRadius: 10,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  rejectBox: {
+    backgroundColor: '#FDECEC',
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+  },
+  rejectTitle: { color: '#A92827', fontSize: 14, fontWeight: '800' },
+  rejectText: { color: '#7D1E1D', fontSize: 13, lineHeight: 19 },
   amount: { color: colors.green, fontSize: 22, fontWeight: '800' },
   amountSmall: { color: colors.green, fontSize: 16, fontWeight: '800' },
   field: { gap: 6 },
@@ -649,9 +814,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 46,
     color: colors.ink,
+    backgroundColor: colors.white,
     fontSize: 15,
   },
-  divider: { height: 1, backgroundColor: colors.line, marginVertical: 4 },
   muted: { color: colors.muted, fontSize: 13 },
   error: { color: '#A92827', fontSize: 13, fontWeight: '600' },
   notice: { color: colors.green, fontSize: 14, fontWeight: '700' },
