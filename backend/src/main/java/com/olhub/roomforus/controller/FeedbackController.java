@@ -64,17 +64,6 @@ public class FeedbackController {
         return ok(reports.submit(actor(), listing, input), locale);
     }
 
-    @GetMapping("/listing-reports")
-    public ResponseGeneral<List<Report>> queue(Locale locale) {
-        return ok(reports.pending(actor()), locale);
-    }
-
-    @PatchMapping("/listing-reports/{report}")
-    public ResponseGeneral<Receipt> decide(@PathVariable UUID report,
-            @Valid @RequestBody ChangeStatus input, Locale locale) {
-        return ok(reports.decide(actor(), report, input.status()), locale);
-    }
-
     private UUID actor() {
         return SecurityUtils.getCurrentUserId().orElseThrow(() -> new AuthException(ErrorCode.AUTH_UNAUTHORIZED));
     }

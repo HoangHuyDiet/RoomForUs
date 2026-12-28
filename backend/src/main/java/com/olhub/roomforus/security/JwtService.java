@@ -29,9 +29,15 @@ public class JwtService {
     }
 
     public String issueToken(UUID userId) {
+        return issueToken(userId, 0, false);
+    }
+
+    public String issueToken(UUID userId, int version, boolean admin) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(userId.toString())
+                .claim("version", version)
+                .claim("admin", admin)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(EXPIRES_IN_SECONDS)))
                 .signWith(key)
@@ -43,10 +49,18 @@ public class JwtService {
     }
 
     public UUID getUserId(String token) {
+        return read(token).id();
+    }
+
+    public record Session(UUID id, int version, boolean admin) {}
+
+    public Session read(String token) {
         Claims claims = parser.parseSignedClaims(token).getPayload();
         if (claims.getExpiration() == null || claims.getSubject() == null) {
             throw new JwtException("JWT subject and expiration are required");
         }
-        return UUID.fromString(claims.getSubject());
+        Integer version = claims.get("version", Integer.class);
+        return new Session(UUID.fromString(claims.getSubject()), version == null ? 0 : version,
+                Boolean.TRUE.equals(claims.get("admin", Boolean.class)));
     }
 }

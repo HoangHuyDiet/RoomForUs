@@ -48,6 +48,8 @@ class ListingImageStorageTest {
         registry.add("app.storage.bucket", () -> BUCKET);
     }
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.olhub.roomforus.security.AccountAccess accounts;
     @Autowired private MockMvc http;
     @Autowired private ObjectMapper json;
     @Autowired private JwtService tokens;
@@ -55,6 +57,7 @@ class ListingImageStorageTest {
 
     @Test
     void uploadsAndReadsPngFromRustFs() throws Exception {
+        org.mockito.Mockito.when(accounts.active(org.mockito.ArgumentMatchers.any())).thenReturn(true);
         storage.createBucket(request -> request.bucket(BUCKET));
         try {
             var bytes = new ByteArrayOutputStream();

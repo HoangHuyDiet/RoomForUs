@@ -29,6 +29,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
             MethodArgumentTypeMismatchException.class, MissingServletRequestPartException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class,
             ConstraintViolationException.class})
     public ResponseEntity<ResponseGeneral<Void>> handleInvalidRequest(Locale locale) {
         return response(ErrorCode.VALIDATION_ERROR, locale);

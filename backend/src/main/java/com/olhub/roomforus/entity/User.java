@@ -14,6 +14,13 @@ import lombok.Setter;
 @Table(name = "users")
 public class User extends AuditEntity {
 
+    // Managed by the admin service, never bound from registration or profile updates.
+    @Column(insertable = false, updatable = false)
+    private boolean locked;
+
+    @Column(insertable = false, updatable = false)
+    private int sessionVersion;
+
     public enum VerificationStatus { PENDING, VERIFIED, REJECTED }
 
     @Enumerated(EnumType.STRING)

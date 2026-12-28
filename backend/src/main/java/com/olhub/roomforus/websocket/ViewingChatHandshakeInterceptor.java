@@ -1,6 +1,7 @@
 package com.olhub.roomforus.websocket;
 
 import com.olhub.roomforus.exception.business.BusinessException;
+import com.olhub.roomforus.security.AccountAccess;
 import com.olhub.roomforus.security.JwtService;
 import com.olhub.roomforus.service.chat.ViewingChatService;
 import java.net.URI;
@@ -22,11 +23,13 @@ import org.springframework.web.util.UriComponentsBuilder;
 @RequiredArgsConstructor
 public class ViewingChatHandshakeInterceptor implements HandshakeInterceptor {
 
+    static final String ATTR_SESSION = "chatSession";
     public static final String ATTR_USER_ID = "chatUserId";
     public static final String ATTR_REQUEST_ID = "chatViewingRequestId";
 
     private final JwtService jwtService;
     private final ViewingChatService chatService;
+    private final AccountAccess accounts;
 
     @Override
     public boolean beforeHandshake(
@@ -48,7 +51,13 @@ public class ViewingChatHandshakeInterceptor implements HandshakeInterceptor {
 
         UUID userId;
         try {
-            userId = jwtService.getUserId(token);
+            var session = jwtService.read(token);
+            if (session.admin() || !accounts.active(session)) {
+                response.setStatusCode(HttpStatus.UNAUTHORIZED);
+                return false;
+            }
+            attributes.put(ATTR_SESSION, session);
+            userId = session.id();
         } catch (RuntimeException exception) {
             response.setStatusCode(HttpStatus.UNAUTHORIZED);
             return false;

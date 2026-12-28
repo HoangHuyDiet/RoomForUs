@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261229-0100-admin-console" author="roomforus">
+        <sql><![CDATA[
+            ALTER TABLE users
+                ADD COLUMN role varchar(16) NOT NULL DEFAULT 'USER' CHECK (role IN ('USER', 'ADMIN')),
+                ADD COLUMN locked boolean NOT NULL DEFAULT false,
+                ADD COLUMN session_version integer NOT NULL DEFAULT 0;
+            CREATE TABLE admin_audit (
+                id uuid PRIMARY KEY,
+                actor_id uuid NOT NULL,
+                action varchar(40) NOT NULL,
+                resource varchar(24) NOT NULL,
+                resource_id uuid NOT NULL,
+                subject varchar(255) NOT NULL,
+                previous_status varchar(32) NOT NULL,
+                next_status varchar(32) NOT NULL,
+                reason varchar(500) NOT NULL CHECK (length(trim(reason)) > 0),
+                created_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX admin_audit_recent ON admin_audit(created_at DESC, id DESC);
+            CREATE INDEX admin_audit_target ON admin_audit(resource, resource_id, created_at DESC);
+            CREATE TABLE listing_status_history (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                listing_id uuid NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+                status varchar(16) NOT NULL,
+                changed_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX listing_history_room ON listing_status_history(listing_id, id DESC);
+        ]]></sql>
+        <sql splitStatements="false"><![CDATA[
+            CREATE FUNCTION record_listing_status() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM NEW.status THEN
+                    INSERT INTO listing_status_history(listing_id,status) VALUES (NEW.id,NEW.status);
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+        ]]></sql>
+        <sql>CREATE TRIGGER record_listing_status AFTER INSERT OR UPDATE OF status ON listings
+             FOR EACH ROW EXECUTE FUNCTION record_listing_status()</sql>
+        <rollback>
+            <sql>
+                DROP TRIGGER record_listing_status ON listings;
+                DROP FUNCTION record_listing_status();
+                DROP TABLE listing_status_history;
+                DROP TABLE admin_audit;
+                ALTER TABLE users DROP COLUMN session_version, DROP COLUMN locked, DROP COLUMN role;
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
