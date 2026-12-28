@@ -4,6 +4,7 @@ import { ApiError, request } from '../api/client';
 import { ActionButton, colors } from './ListingControls';
 import type { Listing } from './api';
 import { Incidents } from '../feedback/TenantRentals';
+import ContractInvoicesScreen from './ContractInvoicesScreen';
 
 type Contract = {
   id: string;
@@ -24,6 +25,7 @@ export function RentalContractsScreen({
 }) {
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [selected, select] = useState<Contract | null>(null);
+  const [invoiceContract, setInvoiceContract] = useState<Contract | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [email, setEmail] = useState('');
   const [startsOn, setStartsOn] = useState('');
@@ -99,6 +101,22 @@ export function RentalContractsScreen({
   }
 
   const active = contracts.find(item => item.status === 'ACTIVE');
+  if (invoiceContract) {
+    return (
+      <ContractInvoicesScreen
+        key={invoiceContract.id}
+        token={token}
+        contractId={invoiceContract.id}
+        title={listing.title + ' · ' + invoiceContract.tenantName}
+        defaultRoomRent={invoiceContract.monthlyRent}
+        contractStartsOn={invoiceContract.startsOn}
+        owner
+        active={invoiceContract.status === 'ACTIVE'}
+        onBack={() => setInvoiceContract(null)}
+        onExpired={onExpired}
+      />
+    );
+  }
   if (selected) return <Incidents key={selected.id} token={token} onExpired={onExpired}
     title={listing.title + ' · ' + selected.tenantName} contract={selected.id}
     active={selected.status === 'ACTIVE'} owner onBack={() => select(null)} />;
@@ -115,7 +133,8 @@ export function RentalContractsScreen({
           <Text style={styles.section}>Đang thuê</Text>
           <Text style={styles.text}>{active.tenantName} · {active.tenantEmail}</Text>
           <Text style={styles.text}>Từ {active.startsOn} · {active.monthlyRent.toLocaleString('vi-VN')} đ/tháng</Text>
-          <ActionButton label="Xử lý sự cố" onPress={() => select(active)} disabled={busy} />
+          <ActionButton label="Hóa đơn & điện nước" onPress={() => setInvoiceContract(active)} disabled={busy} />
+          <ActionButton label="Xử lý sự cố" onPress={() => select(active)} disabled={busy} secondary />
           <ActionButton label="Kết thúc hợp đồng" onPress={() => end(active)} disabled={busy} secondary />
         </View>
       ) : loaded ? (
@@ -136,6 +155,7 @@ export function RentalContractsScreen({
           <Text style={styles.section}>Đã kết thúc</Text>
           <Text style={styles.text}>{item.tenantName} · Từ {item.startsOn}</Text>
           <Text style={styles.text}>{item.monthlyRent.toLocaleString('vi-VN')} đ/tháng</Text>
+          <ActionButton label="Hóa đơn & điện nước" onPress={() => setInvoiceContract(item)} secondary disabled={busy} />
           <ActionButton label="Lịch sử sự cố" onPress={() => select(item)} secondary disabled={busy} />
         </View>
       ))}

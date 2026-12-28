@@ -44,6 +44,26 @@ public final class MessageKeyConstant {
     public static final String CHAT_NOT_ACCEPTED = "chat.not-accepted";
     public static final String CHAT_FORBIDDEN = "chat.forbidden";
     public static final String CHAT_OWNER_PHONE_MISSING = "chat.owner-phone-missing";
+    public static final String INVOICE_CREATED = "invoice.created";
+    public static final String INVOICE_LOADED = "invoice.loaded";
+    public static final String INVOICE_NOT_FOUND = "invoice.not-found";
+    public static final String INVOICE_ALREADY_EXISTS = "invoice.already-exists";
+    public static final String INVOICE_INVALID_METER = "invoice.invalid-meter";
+    public static final String INVOICE_BILLING_MONTH_BEFORE_START = "invoice.billing-month-before-start";
+    public static final String INVOICE_CONTRACT_ENDED = "invoice.contract-ended";
+    public static final String INVOICE_FORBIDDEN = "invoice.forbidden";
+    public static final String PAYMENT_CREATED = "payment.created";
+    public static final String PAYMENT_LOADED = "payment.loaded";
+    public static final String PAYMENT_UPDATED = "payment.updated";
+    public static final String PAYMENT_NOT_FOUND = "payment.not-found";
+    public static final String PAYMENT_FORBIDDEN = "payment.forbidden";
+    public static final String PAYMENT_ALREADY_COMPLETED = "payment.already-completed";
+    public static final String PAYMENT_PENDING_EXISTS = "payment.pending-exists";
+    public static final String PAYMENT_INVOICE_REQUIRED = "payment.invoice-required";
+    public static final String PAYMENT_AMOUNT_MISMATCH = "payment.amount-mismatch";
+    public static final String PAYMENT_IDEMPOTENCY_CONFLICT = "payment.idempotency-conflict";
+    public static final String PAYMENT_INVALID_SIGNATURE = "payment.invalid-signature";
+    public static final String PAYMENT_CONTRACT_ENDED = "payment.contract-ended";
 
     private MessageKeyConstant() {
     }

@@ -184,6 +184,7 @@ function ListingAppContent() {
   const detailRequestSequence = useRef(0);
   const pendingViewingAfterLogin = useRef(false);
   const pendingRequestsAfterLogin = useRef(false);
+  const pendingOwnerAfterLogin = useRef(false);
   const selectedListingRef = useRef<Listing | null>(null);
 
   useEffect(() => {
@@ -197,20 +198,27 @@ function ListingAppContent() {
       if (pendingViewingAfterLogin.current && selectedListingRef.current) {
         pendingViewingAfterLogin.current = false;
         pendingRequestsAfterLogin.current = false;
+        pendingOwnerAfterLogin.current = false;
         setScreen('viewingRequest');
       } else if (pendingRequestsAfterLogin.current) {
         pendingRequestsAfterLogin.current = false;
+        pendingOwnerAfterLogin.current = false;
         setScreen('requests');
+      } else if (pendingOwnerAfterLogin.current) {
+        pendingOwnerAfterLogin.current = false;
+        setScreen('owner');
       }
     } else {
       pendingViewingAfterLogin.current = false;
       pendingRequestsAfterLogin.current = false;
+      pendingOwnerAfterLogin.current = false;
     }
   }, [changeSession]);
 
   const handleViewingExpired = useCallback(() => {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = false;
     setOpenSentRequestsOnAccount(false);
     authSessionStorage.clear().catch(() => undefined);
     changeSession(null);
@@ -222,6 +230,7 @@ function ListingAppContent() {
     if (screen === 'viewingRequest' && !token) {
       pendingViewingAfterLogin.current = false;
       pendingRequestsAfterLogin.current = false;
+      pendingOwnerAfterLogin.current = false;
       setOpenSentRequestsOnAccount(false);
       setAccountNotice(SESSION_EXPIRED_NOTICE);
       setScreen('account');
@@ -304,6 +313,7 @@ function ListingAppContent() {
   function openSearchTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = false;
     setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     if (screen === 'list') setNeedsRefresh(true);
@@ -313,6 +323,7 @@ function ListingAppContent() {
   function openAccountTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = false;
     setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('account');
@@ -321,6 +332,7 @@ function ListingAppContent() {
   function openOwnerTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = false;
     setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('owner');
@@ -329,6 +341,7 @@ function ListingAppContent() {
   function openSaved() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = false;
     setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('saved');
@@ -338,6 +351,7 @@ function ListingAppContent() {
   function openRequestsTab() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = false;
     setOpenSentRequestsOnAccount(false);
     setAccountNotice('');
     setScreen('requests');
@@ -346,8 +360,18 @@ function ListingAppContent() {
   function openSignInForRequests() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = true;
+    pendingOwnerAfterLogin.current = false;
     setOpenSentRequestsOnAccount(false);
     setAccountNotice('Đăng nhập để xem yêu cầu của bạn.');
+    setScreen('account');
+  }
+
+  function openSignInForOwner() {
+    pendingViewingAfterLogin.current = false;
+    pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = true;
+    setOpenSentRequestsOnAccount(false);
+    setAccountNotice('Đăng nhập để quản lý tin của bạn.');
     setScreen('account');
   }
 
@@ -355,6 +379,7 @@ function ListingAppContent() {
     if (!selectedListing) return;
     if (!token) {
       pendingRequestsAfterLogin.current = false;
+      pendingOwnerAfterLogin.current = false;
       pendingViewingAfterLogin.current = true;
       setOpenSentRequestsOnAccount(false);
       setAccountNotice('Đăng nhập để gửi yêu cầu xem phòng.');
@@ -368,6 +393,7 @@ function ListingAppContent() {
   function openSentRequests() {
     pendingViewingAfterLogin.current = false;
     pendingRequestsAfterLogin.current = false;
+    pendingOwnerAfterLogin.current = false;
     setAccountNotice('');
     setOpenSentRequestsOnAccount(true);
     setScreen('account');
@@ -693,18 +719,34 @@ function ListingAppContent() {
         </View>
       ) : null}
 
-      {activeScreen === 'owner' && token ? (
-        <View style={[styles.flex, { paddingTop: insets.top }]}>
-          <OwnerListingsScreen
-            token={token}
-            onBack={openSearchTab}
-            onExpired={expireOwnerSession}
-            onPublicListingsChanged={() => setNeedsRefresh(true)}
-          />
+      {activeScreen === 'owner' ? (
+        <View style={styles.flex}>
+          {token ? (
+            <View style={[styles.flex, { paddingTop: insets.top }]}>
+              <OwnerListingsScreen
+                token={token}
+                onBack={openSearchTab}
+                onExpired={expireOwnerSession}
+                onPublicListingsChanged={() => setNeedsRefresh(true)}
+              />
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={[styles.savedContent, { paddingTop: Math.max(insets.top, 10) + 8 }]}>
+              <Text style={styles.eyebrow}>QUẢN LÝ CHO THUÊ</Text>
+              <Text accessibilityRole="header" style={styles.savedTitle}>Tin của tôi</Text>
+              <Text style={styles.heroSub}>Đăng nhập để quản lý tin đăng, yêu cầu xem phòng và hợp đồng.</Text>
+              <View style={styles.savedEmpty}>
+                <Text style={styles.savedEmptyGlyph}>▤</Text>
+                <Text style={styles.emptyTitle}>Đăng nhập để quản lý tin của bạn</Text>
+                <Text style={styles.emptyText}>Đăng tin mới, xử lý yêu cầu xem phòng và quản lý hợp đồng, hóa đơn cho thuê.</Text>
+                <ActionButton label="Đăng nhập" onPress={openSignInForOwner} />
+              </View>
+            </ScrollView>
+          )}
         </View>
       ) : null}
 
-      {activeScreen === 'account' || (activeScreen === 'owner' && !token) ? (
+      {activeScreen === 'account' ? (
         <>
           <View style={[styles.accountHeader, { paddingTop: Math.max(insets.top, 12) + 8 }]}>
             <Text style={styles.brand}>RoomForUs</Text>
