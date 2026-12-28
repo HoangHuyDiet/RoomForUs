@@ -67,17 +67,31 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     @Override
     @Transactional
     public void requestReset(String email, Locale locale) {
+        // Validate mail delivery configuration before checking email existence
+        // so registered and unregistered addresses get identical responses.
+        mailSender.verifyReady();
+
         String normalized = normalizeEmail(email);
-        User user = users.findByEmail(normalized).orElse(null);
-        if (user == null) {
+        User found = users.findByEmail(normalized).orElse(null);
+        if (found == null) {
             log.info("(requestReset) ignored unknown email");
+            return;
+        }
+
+        // Lock user row first (same lock order as resetPassword: users -> password_reset_codes)
+        // to serialize concurrent reset code issuance per account without deadlocks.
+        User user = users.lockById(found.getId()).orElse(null);
+        if (user == null) {
             return;
         }
 
         Instant now = clock.instant();
         List<PasswordResetCode> existing = resetCodes.lockUnusedByUserId(user.getId());
-        for (PasswordResetCode oldCode : existing) {
-            oldCode.setUsedAt(now);
+        if (!existing.isEmpty()) {
+            for (PasswordResetCode oldCode : existing) {
+                oldCode.setUsedAt(now);
+            }
+            resetCodes.flush();
         }
 
         String rawCode = String.format("%06d", RANDOM.nextInt(1_000_000));

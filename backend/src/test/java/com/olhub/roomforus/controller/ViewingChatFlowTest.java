@@ -112,6 +112,21 @@ class ViewingChatFlowTest {
                 .andExpect(jsonPath("$.data.messages.length()").value(2))
                 .andExpect(jsonPath("$.data.messages[0].content").value("Em chào anh, 9h sáng mai em qua xem nhé!"))
                 .andExpect(jsonPath("$.data.messages[1].content").value("Ok em, tới cổng gọi anh nhé."));
+
+        // Owner revokes phone sharing -> GET /chat hides ownerPhone again
+        http.perform(patch("/api/v1/viewing-requests/" + accepted.getId() + "/contact-sharing")
+                        .header("Authorization", bearer(owner.getId()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shared\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ownerPhoneShared").value(false))
+                .andExpect(jsonPath("$.data.ownerPhone").doesNotExist());
+
+        http.perform(get("/api/v1/viewing-requests/" + accepted.getId() + "/chat")
+                        .header("Authorization", bearer(requester.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ownerPhoneShared").value(false))
+                .andExpect(jsonPath("$.data.ownerPhone").doesNotExist());
     }
 
     private User createUser(String fullName, String phone) {

@@ -14,4 +14,8 @@ public interface PasswordResetCodeRepository extends JpaRepository<PasswordReset
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from PasswordResetCode c where c.userId = :userId and c.usedAt is null order by c.createdAt desc, c.id desc")
     List<PasswordResetCode> lockUnusedByUserId(@Param("userId") UUID userId);
+
+    List<PasswordResetCode> findByUserIdOrderByCreatedAtDescIdDesc(UUID userId);
+
+    long countByUserIdAndUsedAtIsNull(UUID userId);
 }

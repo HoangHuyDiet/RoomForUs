@@ -225,4 +225,255 @@ describe('Card 14 & 18: ViewingChatScreen (WebSocket + Phone Sharing)', () => {
       await act(() => tree.unmount());
     }
   });
+
+  it('hides phone on disconnect, resyncs on reconnect after revocation, preserves mid-GET events, and deduplicates by ID', async () => {
+    jest.useFakeTimers();
+    const initialMsg = {
+      id: 'msg-old',
+      viewingRequestId: 'vr-reconnect',
+      senderId: 'owner-1',
+      senderName: 'Chủ phòng A',
+      content: 'Tin nhắn ban đầu',
+      createdAt: '2026-12-26T09:00:00Z',
+    };
+    const missedMsg = {
+      id: 'msg-missed',
+      viewingRequestId: 'vr-reconnect',
+      senderId: 'owner-1',
+      senderName: 'Chủ phòng A',
+      content: 'Tin nhắn gửi lúc mất mạng',
+      createdAt: '2026-12-26T09:05:00Z',
+    };
+    const liveDuringGetMsg = {
+      id: 'msg-live',
+      viewingRequestId: 'vr-reconnect',
+      senderId: 'owner-1',
+      senderName: 'Chủ phòng A',
+      content: 'Tin nhắn đến lúc GET đang chạy',
+      createdAt: '2026-12-26T09:06:00Z',
+    };
+
+    let resolveResync!: (value: ReturnType<typeof response>) => void;
+    const pendingResync = new Promise<ReturnType<typeof response>>(resolve => {
+      resolveResync = resolve;
+    });
+
+    fetchMock
+      .mockResolvedValueOnce(
+        response({
+          viewingRequestId: 'vr-reconnect',
+          listingId: 'listing-1',
+          listingTitle: 'Studio ban công',
+          preferredAt: '2027-01-10T09:00:00Z',
+          currentUserId: 'tenant-1',
+          owner: false,
+          otherPartyName: 'Chủ phòng A',
+          ownerPhoneShared: true,
+          ownerPhone: '+84987654321',
+          messages: [initialMsg],
+        }),
+      )
+      .mockReturnValueOnce(pendingResync);
+
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <ViewingChatScreen
+          token="tenant-token"
+          viewingRequestId="vr-reconnect"
+          onBack={jest.fn()}
+          onExpired={jest.fn()}
+        />,
+      );
+    });
+
+    try {
+      const ws1 = wsInstances[0];
+      await act(() => {
+        ws1.onopen?.();
+      });
+      // Tenant initially sees shared phone and call button
+      expect(visibleText(tree)).toContain('+84987654321');
+      expect(button(tree, 'Gọi chủ phòng')).toBeDefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Disconnect: phone number and call button must immediately hide
+      await act(() => {
+        ws1.onclose?.();
+      });
+      expect(visibleText(tree)).not.toContain('+84987654321');
+      expect(button(tree, 'Gọi chủ phòng')).toBeUndefined();
+      expect(visibleText(tree)).toContain('Đang đồng bộ');
+
+      // Reconnect triggers a second GET /chat; phone stays hidden while GET is pending
+      await act(() => {
+        jest.advanceTimersByTime(3000);
+      });
+      expect(wsInstances).toHaveLength(2);
+      const ws2 = wsInstances[1];
+      await act(() => {
+        ws2.onopen?.();
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        expect.stringMatching(/\/api\/v1\/viewing-requests\/vr-reconnect\/chat$/),
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: 'Bearer tenant-token' }),
+        }),
+      );
+      expect(visibleText(tree)).not.toContain('+84987654321');
+      expect(button(tree, 'Gọi chủ phòng')).toBeUndefined();
+
+      // Events arrive over ws2 WHILE the resync GET is still in flight (including a duplicate of missedMsg)
+      await act(() => {
+        ws2.onmessage?.({
+          data: JSON.stringify({
+            type: 'MESSAGE',
+            viewingRequestId: 'vr-reconnect',
+            message: missedMsg,
+          }),
+        });
+        ws2.onmessage?.({
+          data: JSON.stringify({
+            type: 'MESSAGE',
+            viewingRequestId: 'vr-reconnect',
+            message: liveDuringGetMsg,
+          }),
+        });
+      });
+
+      // Resync GET resolves: owner revoked sharing while disconnected + sent missedMsg
+      await act(async () => {
+        resolveResync(
+          response({
+            viewingRequestId: 'vr-reconnect',
+            listingId: 'listing-1',
+            listingTitle: 'Studio ban công',
+            preferredAt: '2027-01-10T09:00:00Z',
+            currentUserId: 'tenant-1',
+            owner: false,
+            otherPartyName: 'Chủ phòng A',
+            ownerPhoneShared: false,
+            ownerPhone: null,
+            messages: [initialMsg, missedMsg],
+          }),
+        );
+        await pendingResync;
+      });
+
+      // Stale phone stays hidden; missed & in-flight messages are present and deduped
+      expect(visibleText(tree)).not.toContain('+84987654321');
+      expect(button(tree, 'Gọi chủ phòng')).toBeUndefined();
+      expect(visibleText(tree)).toContain('Chủ phòng chưa chia sẻ số điện thoại.');
+      expect(visibleText(tree)).toContain('Trực tiếp (WebSocket)');
+
+      const renderedTexts = tree.root
+        .findAllByType(Text)
+        .map(node => String(node.props.children));
+      expect(renderedTexts.filter(t => t === initialMsg.content)).toHaveLength(1);
+      expect(renderedTexts.filter(t => t === missedMsg.content)).toHaveLength(1);
+      expect(
+        renderedTexts.filter(t => t === liveDuringGetMsg.content),
+      ).toHaveLength(1);
+    } finally {
+      await act(() => tree.unmount());
+      jest.useRealTimers();
+    }
+  });
+
+  it('reveals contact info again only after reconnect GET finishes and preserves mid-GET CONTACT_SHARING events', async () => {
+    jest.useFakeTimers();
+    let resolveResync!: (value: ReturnType<typeof response>) => void;
+    const pendingResync = new Promise<ReturnType<typeof response>>(resolve => {
+      resolveResync = resolve;
+    });
+
+    fetchMock
+      .mockResolvedValueOnce(
+        response({
+          viewingRequestId: 'vr-reshare',
+          listingId: 'listing-1',
+          listingTitle: 'Studio ban công',
+          preferredAt: '2027-01-10T09:00:00Z',
+          currentUserId: 'tenant-1',
+          owner: false,
+          otherPartyName: 'Chủ phòng A',
+          ownerPhoneShared: true,
+          ownerPhone: '+84911112222',
+          messages: [],
+        }),
+      )
+      .mockReturnValueOnce(pendingResync);
+
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <ViewingChatScreen
+          token="tenant-token"
+          viewingRequestId="vr-reshare"
+          onBack={jest.fn()}
+          onExpired={jest.fn()}
+        />,
+      );
+    });
+
+    try {
+      await act(() => {
+        wsInstances[0].onopen?.();
+      });
+      expect(visibleText(tree)).toContain('+84911112222');
+
+      // Disconnect hides phone
+      await act(() => {
+        wsInstances[0].onclose?.();
+      });
+      expect(visibleText(tree)).not.toContain('+84911112222');
+      expect(button(tree, 'Gọi chủ phòng')).toBeUndefined();
+
+      // Reconnect starts GET; a CONTACT_SHARING event revoking sharing arrives mid-GET
+      await act(() => {
+        jest.advanceTimersByTime(3000);
+      });
+      await act(() => {
+        wsInstances[1].onopen?.();
+      });
+      await act(() => {
+        wsInstances[1].onmessage?.({
+          data: JSON.stringify({
+            type: 'CONTACT_SHARING',
+            viewingRequestId: 'vr-reshare',
+            ownerPhoneShared: false,
+            ownerPhone: null,
+          }),
+        });
+      });
+
+      // Even if the GET snapshot was captured right before revocation (still true),
+      // the buffered CONTACT_SHARING=false event wins after GET resolves!
+      await act(async () => {
+        resolveResync(
+          response({
+            viewingRequestId: 'vr-reshare',
+            listingId: 'listing-1',
+            listingTitle: 'Studio ban công',
+            preferredAt: '2027-01-10T09:00:00Z',
+            currentUserId: 'tenant-1',
+            owner: false,
+            otherPartyName: 'Chủ phòng A',
+            ownerPhoneShared: true,
+            ownerPhone: '+84911112222',
+            messages: [],
+          }),
+        );
+        await pendingResync;
+      });
+
+      expect(visibleText(tree)).not.toContain('+84911112222');
+      expect(button(tree, 'Gọi chủ phòng')).toBeUndefined();
+      expect(visibleText(tree)).toContain('Chủ phòng chưa chia sẻ số điện thoại.');
+    } finally {
+      await act(() => tree.unmount());
+      jest.useRealTimers();
+    }
+  });
 });
