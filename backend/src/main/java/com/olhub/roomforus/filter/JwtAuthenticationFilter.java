@@ -8,7 +8,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
-import java.util.UUID;
+import com.olhub.roomforus.security.AccountAccess;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -20,6 +21,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
+    private final AccountAccess accounts;
 
     @Override
     protected void doFilterInternal(
@@ -28,10 +30,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (authorization != null && authorization.startsWith("Bearer ")) {
             try {
-                UUID userId = jwtService.getUserId(authorization.substring(7));
+                var session = jwtService.read(authorization.substring(7));
+                if (!accounts.active(session)) throw new JwtException("Inactive session");
+                var role = new SimpleGrantedAuthority(session.admin() ? "ROLE_ADMIN" : "ROLE_USER");
                 SecurityContext context = SecurityContextHolder.createEmptyContext();
                 context.setAuthentication(
-                        UsernamePasswordAuthenticationToken.authenticated(userId, null, List.of()));
+                        UsernamePasswordAuthenticationToken.authenticated(session.id(), null, List.of(role)));
                 SecurityContextHolder.setContext(context);
             } catch (JwtException | IllegalArgumentException invalidToken) {
                 SecurityContextHolder.clearContext();

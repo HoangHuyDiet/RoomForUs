@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261229-0200-verification-evidence" author="roomforus">
+        <sql>
+            CREATE TABLE verification_submissions (
+                id uuid PRIMARY KEY,
+                applicant_id uuid NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                applicant_type varchar(16) NOT NULL CHECK (applicant_type IN ('OWNER','AUTHORIZED','SUBLESSOR')),
+                identity_method varchar(24) NOT NULL CHECK (identity_method IN ('REDACTED_ID','IN_PERSON_ID','IN_PERSON_VNEID')),
+                property_address varchar(250) NOT NULL,
+                residence_support varchar(16) NOT NULL CHECK (residence_support IN ('UNKNOWN','SUPPORTED','UNSUPPORTED')),
+                submitted_at timestamptz NOT NULL DEFAULT now(),
+                rejection_reason varchar(500),
+                identity_checked boolean NOT NULL DEFAULT false,
+                rights_checked boolean NOT NULL DEFAULT false
+            );
+            CREATE TABLE verification_documents (
+                id uuid PRIMARY KEY,
+                submission_id uuid NOT NULL REFERENCES verification_submissions(id) ON DELETE CASCADE,
+                kind varchar(20) NOT NULL CHECK (kind IN ('IDENTITY','DEED','AUTHORIZATION','LEASE','FIRE','SECURITY')),
+                page_number smallint NOT NULL CHECK (page_number BETWEEN 1 AND 2),
+                encrypted_image bytea NOT NULL,
+                UNIQUE (submission_id, kind, page_number)
+            );
+        </sql>
+        <rollback>
+            <sql>DROP TABLE verification_documents; DROP TABLE verification_submissions;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

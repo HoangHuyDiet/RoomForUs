@@ -18,6 +18,22 @@ Danh sách, chi tiết và Tin của tôi trả lại cặp tọa độ. Tin cũ
 
 Backend dùng Java 21, Maven Wrapper, Spring Boot 3.3 và PostgreSQL. Đặt JDK 21 cho module Maven trong IntelliJ hoặc đặt `JAVA_HOME` trỏ đến JDK 21 trước khi chạy lệnh.
 
+### Khóa mã hóa hồ sơ xác minh chủ nhà
+
+API gửi hồ sơ cần biến môi trường `VERIFICATION_DOCUMENT_KEY` chứa khóa AES 32 byte dạng Base64. Nếu chưa cấu hình, API trả `503 VERIFICATION_UNAVAILABLE`; giao diện sẽ hiển thị thông báo kiểm tra khóa tài liệu. Tạo khóa một lần trong PowerShell:
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$key = [Convert]::ToBase64String($bytes)
+[Environment]::SetEnvironmentVariable('VERIFICATION_DOCUMENT_KEY', $key, 'User')
+$env:VERIFICATION_DOCUMENT_KEY = $key
+$rng.Dispose()
+```
+
+Khởi động backend từ cùng cửa sổ PowerShell, hoặc khởi động lại IntelliJ để IDE nhận biến người dùng vừa lưu. Giữ nguyên khóa cho mọi lần chạy: đổi khóa sẽ khiến backend không đọc được ảnh hồ sơ đã mã hóa bằng khóa cũ. Không đưa giá trị khóa vào Git hoặc chia sẻ khóa.
+
 ## Chạy trên Windows
 
 Từ thư mục `backend`, đặt `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` và `JWT_SECRET` trong cấu hình chạy của IntelliJ hoặc phiên PowerShell hiện tại. URL local ví dụ `jdbc:postgresql://127.0.0.1:5432/roomforus`. `JWT_SECRET` cần ít nhất 32 byte UTF-8 và phải là bí mật ngẫu nhiên khi triển khai.
@@ -78,10 +94,10 @@ Liquibase tạo bảng khi khởi động. Các đường dẫn sau dùng tiền
 | POST /rental-contracts/{contract}/incidents | Người đang thuê gửi `{"description":"Vòi nước bị rò"}` |
 | PATCH /rental-contracts/{contract}/incidents/{incident} | Chủ phòng gửi `{"status":"IN_PROGRESS"}` rồi `{"status":"RESOLVED"}`. Bỏ bước hoặc gửi lại trạng thái cũ trả 409 |
 | POST /listings/{listing}/reports | Tin PUBLISHED. Gửi `{"reason":"WRONG_INFO","description":"Sai giá"}`. Hỗ trợ SCAM, WRONG_INFO, DUPLICATE, UNAVAILABLE, OTHER. OTHER cần mô tả. Khi cùng tài khoản gửi lại cùng lý do và nội dung cho cùng tin còn báo cáo PENDING, API trả lại mã báo cáo đó (201). |
-| GET /listing-reports | Tối đa 50 báo cáo PENDING cũ nhất. Tải lại sau khi xử lý để lấy thêm |
-| PATCH /listing-reports/{report} | Người duyệt gửi `{"status":"RESOLVED"}` hoặc `{"status":"DISMISSED"}`. Lưu mã người xử lý và thời điểm, giữ nguyên trạng thái tin |
 
-Hai API duyệt báo cáo dùng cùng tài khoản với duyệt xác minh chủ nhà. Đặt `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của tài khoản được nhóm giao quyền trước khi khởi động backend. Nếu để trống, không tài khoản nào được xem hoặc cập nhật hàng chờ. Chủ nhà đã xác minh không tự có quyền duyệt.
+## Quản trị
+
+Chạy [web quản trị và cấp quyền cho tài khoản D](../admin-web/README.md) sau khi Liquibase áp dụng `20261229-0100-admin-console`. Tài khoản mới mặc định là `USER`. Biến `OWNER_VERIFICATION_REVIEWER_ID` cũ không còn cấp quyền. Hai đường dẫn duyệt cũ `/listing-reports` và `/owner-verification/reviews` đã bị chặn. Dùng `/api/v1/admin/login` để đăng nhập và các API `/api/v1/admin/*` để xử lý. Thao tác quản trị yêu cầu lý do và lưu nhật ký trong cùng giao dịch.
 
 Chạy `mvn -Dtest=FeedbackFlowTest test` với PostgreSQL kiểm thử riêng. Test có ghi dữ liệu để kiểm tra hai yêu cầu đồng thời và dọn các bản ghi sau từng ca.
 

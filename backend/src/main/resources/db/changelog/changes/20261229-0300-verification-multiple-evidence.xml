@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <changeSet id="20261229-0300-verification-multiple-evidence" author="roomforus">
+        <sql>
+            ALTER TABLE verification_documents
+                DROP CONSTRAINT IF EXISTS verification_documents_page_number_check;
+            ALTER TABLE verification_documents
+                ADD CONSTRAINT verification_documents_page_number_check
+                CHECK (page_number BETWEEN 1 AND 5);
+        </sql>
+        <rollback>
+            <sql>
+                ALTER TABLE verification_documents
+                    DROP CONSTRAINT IF EXISTS verification_documents_page_number_check;
+                ALTER TABLE verification_documents
+                    ADD CONSTRAINT verification_documents_page_number_check
+                    CHECK (page_number BETWEEN 1 AND 2);
+            </sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

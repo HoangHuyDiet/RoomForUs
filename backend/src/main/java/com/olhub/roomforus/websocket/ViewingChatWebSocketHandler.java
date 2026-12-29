@@ -1,6 +1,8 @@
 package com.olhub.roomforus.websocket;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.olhub.roomforus.security.AccountAccess;
+import com.olhub.roomforus.security.JwtService;
 import com.olhub.roomforus.dto.response.ViewingChatWsEvent;
 import com.olhub.roomforus.service.chat.ViewingChatService;
 import java.io.IOException;
@@ -26,6 +28,7 @@ public class ViewingChatWebSocketHandler extends TextWebSocketHandler {
     private final Map<UUID, Set<WebSocketSession>> rooms = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper;
     private final ViewingChatService chatService;
+    private final AccountAccess accounts;
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
@@ -40,7 +43,7 @@ public class ViewingChatWebSocketHandler extends TextWebSocketHandler {
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         UUID userId = (UUID) session.getAttributes().get(ViewingChatHandshakeInterceptor.ATTR_USER_ID);
         UUID requestId = (UUID) session.getAttributes().get(ViewingChatHandshakeInterceptor.ATTR_REQUEST_ID);
-        if (userId == null || requestId == null) {
+        if (userId == null || requestId == null || !active(session)) {
             return;
         }
         try {
@@ -79,7 +82,7 @@ public class ViewingChatWebSocketHandler extends TextWebSocketHandler {
         }
         TextMessage textMessage = new TextMessage(payload);
         for (WebSocketSession session : sessions) {
-            if (!session.isOpen()) {
+            if (!session.isOpen() || !active(session)) {
                 sessions.remove(session);
                 continue;
             }
@@ -92,6 +95,17 @@ public class ViewingChatWebSocketHandler extends TextWebSocketHandler {
                 sessions.remove(session);
             }
         }
+    }
+
+    private boolean active(WebSocketSession socket) {
+        var session = (JwtService.Session) socket.getAttributes().get(ViewingChatHandshakeInterceptor.ATTR_SESSION);
+        if (session != null && accounts.active(session)) return true;
+        try {
+            socket.close(CloseStatus.POLICY_VIOLATION);
+        } catch (IOException ignored) {
+            removeSession(socket);
+        }
+        return false;
     }
 
     private void removeSession(WebSocketSession session) {

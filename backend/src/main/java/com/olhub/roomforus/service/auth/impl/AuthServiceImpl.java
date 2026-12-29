@@ -83,10 +83,10 @@ public class AuthServiceImpl implements AuthService {
         }
         User user = users.findByEmail(normalizeEmail(request.email())).orElse(null);
         String hash = user == null ? DUMMY_HASH : user.getPasswordHash();
-        if (!passwords.matches(request.password(), hash) || user == null) {
+        if (!passwords.matches(request.password(), hash) || user == null || user.isLocked()) {
             throw new AuthException(ErrorCode.INVALID_CREDENTIALS);
         }
-        return new LoginResponse(tokens.issueToken(user.getId()), "Bearer", tokens.expiresInSeconds(), toResponse(user));
+        return new LoginResponse(tokens.issueToken(user.getId(), user.getSessionVersion(), false), "Bearer", tokens.expiresInSeconds(), toResponse(user));
     }
 
     @Override

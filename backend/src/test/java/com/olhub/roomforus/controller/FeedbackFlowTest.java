@@ -18,8 +18,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -40,15 +38,10 @@ class FeedbackFlowTest {
     private final UUID contract = UUID.randomUUID();
     private final String room = "/api/v1/listings/" + listing;
     private final String rental = "/api/v1/rental-contracts/" + contract;
-    private final String queue = "/api/v1/listing-reports";
+    private final String queue = "/api/v1/admin/reports";
     private final String rating = """
             {"roomRating":4,"ownerRating":5,"comment":"Good"}
             """;
-
-    @DynamicPropertySource
-    static void moderator(DynamicPropertyRegistry properties) {
-        properties.add("app.owner-verification.reviewer-id", MODERATOR::toString);
-    }
 
     @BeforeEach
     void seed() {
@@ -56,6 +49,7 @@ class FeedbackFlowTest {
             db.update("insert into users(id,full_name,email,password_hash,created_at,updated_at) values (?,'Test',?,'unused',now(),now())",
                     id, id + "@example.test");
         }
+        db.update("UPDATE users SET role='ADMIN' WHERE id=?", MODERATOR);
         db.update("""
                 insert into listings(id, owner_id, title, description, province_city, ward_commune, street_address,
                 monthly_rent, area_m2, max_occupants, furnished, pets_allowed, status, created_at, updated_at)
@@ -69,6 +63,7 @@ class FeedbackFlowTest {
 
     @AfterEach
     void cleanup() {
+        db.update("delete from admin_audit where actor_id=?", MODERATOR);
         db.update("delete from rental_reviews where contract_id=?", contract);
         db.update("delete from rental_incidents where contract_id=?", contract);
         db.update("delete from listing_reports where listing_id=?", listing);
@@ -154,7 +149,7 @@ class FeedbackFlowTest {
                 .isOne();
         assertThat(createdId(call(post(path), other, body))).isNotEqualTo(id);
         assertThat(createdId(call(post(path), tenant, body.replace("Deposit", "New details")))).isNotEqualTo(id);
-        call(patch(queue + "/" + id), MODERATOR, "{\"status\":\"RESOLVED\"}").andExpect(status().isOk());
+        call(patch(queue + "/" + id), MODERATOR, "{\"status\":\"RESOLVED\",\"reason\":\"Checked report\"}").andExpect(status().isOk());
         assertThat(createdId(call(post(path), tenant, body))).isNotEqualTo(id);
     }
 
@@ -165,14 +160,14 @@ class FeedbackFlowTest {
         http.perform(post(path).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
         call(post(path), tenant, body.replace("SCAM","INVALID")).andExpect(status().isBadRequest());
         String id = createdId(call(post(path), tenant, body));
-        call(get(queue), owner, "").andExpect(status().isForbidden());
-        call(get(queue), tenant, "").andExpect(status().isForbidden());
-        call(get(queue), MODERATOR, "").andExpect(jsonPath("$.data[*].id", org.hamcrest.Matchers.hasItem(id)));
-        String done = "{\"status\":\"RESOLVED\"}";
+        call(get(queue+"?status=PENDING"), owner, "").andExpect(status().isForbidden());
+        call(get(queue+"?status=PENDING"), tenant, "").andExpect(status().isForbidden());
+        call(get(queue+"?status=PENDING"), MODERATOR, "").andExpect(jsonPath("$.data.items[*].id", org.hamcrest.Matchers.hasItem(id)));
+        String done = "{\"status\":\"RESOLVED\",\"reason\":\"Checked report\"}";
         call(patch(queue + "/" + id), owner, done).andExpect(status().isForbidden());
         call(patch(queue + "/" + id), MODERATOR, done).andExpect(status().isOk());
         call(patch(queue + "/" + id), MODERATOR, done).andExpect(status().isConflict());
-        call(get(queue), MODERATOR, "").andExpect(jsonPath("$.data[*].id", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(id))));
+        call(get(queue+"?status=PENDING"), MODERATOR, "").andExpect(jsonPath("$.data.items[*].id", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(id))));
         db.update("update listings set status='DRAFT' where id=?", listing);
         call(post(path), tenant, body).andExpect(status().isNotFound());
     }
@@ -183,7 +178,7 @@ class FeedbackFlowTest {
     }
 
     private ResultActions call(MockHttpServletRequestBuilder request, UUID actor, String body) throws Exception {
-        return http.perform(request.header("Authorization", "Bearer " + jwt.issueToken(actor))
+        return http.perform(request.header("Authorization", "Bearer " + jwt.issueToken(actor, 0, actor.equals(MODERATOR)))
                 .contentType("application/json").content(body));
     }
 }

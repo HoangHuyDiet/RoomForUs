@@ -10,12 +10,12 @@ App dùng API danh sách theo khu vực, đối chiếu tên tỉnh và phườn
 
 ## Kiểm thử mục 22, 23 và 33 trên Android
 
-Dùng backend có migration `20261225-0900-rental-feedback.xml`, tài khoản chủ phòng A, người thuê B, người khác C và tài khoản duyệt D. Trước khi chạy backend, gán `OWNER_VERIFICATION_REVIEWER_ID` bằng UUID của D. Dùng tin công khai từ máy chủ.
+Dùng backend có migration `20261225-0900-rental-feedback.xml`, tài khoản chủ phòng A, người thuê B, người khác C và tài khoản duyệt D. Cấp quyền `ADMIN` cho D theo [hướng dẫn web quản trị](../admin-web/README.md). Dùng tin công khai từ máy chủ.
 
 1. A mở **Tin của tôi → Hợp đồng và người thuê**, tạo hợp đồng bằng email của B với ngày bắt đầu hôm nay hoặc sớm hơn.
 2. B vào **Tài khoản → Hợp đồng của tôi → Báo và xem sự cố**, nhập mô tả và gửi. A mở hợp đồng → **Xử lý sự cố → Bắt đầu xử lý → Xác nhận đã xử lý**. Sau mỗi bước, B nhấn **Tải lại** để đối chiếu. C không được xem sự cố này.
 3. A kết thúc hợp đồng. B tải lại, kiểm tra chỉ còn lịch sử sự cố, bấm **Đánh giá phòng và chủ nhà**, chọn hai mức sao và gửi. Mở lại hợp đồng để kiểm tra nhãn **Đã đánh giá**. C mở chi tiết tin → **Xem đánh giá từ người thuê** để đọc nhận xét công khai. Có thể đánh giá ngay trong thời gian đang thuê.
-4. C mở chi tiết → **Báo cáo tin đăng**, chọn lý do, gửi. D vào **Tài khoản → Xác minh chủ nhà → Duyệt báo cáo tin** và chọn **Đánh dấu đã xử lý** hoặc **Bác báo cáo**. Tải lại để kiểm tra báo cáo biến mất khỏi hàng chờ. A, B, C không có quyền duyệt.
+4. C mở chi tiết → **Báo cáo tin đăng**, chọn lý do, gửi. D đăng nhập web quản trị, mở **Báo cáo**, chọn **Xác nhận hợp lệ** hoặc **Bác báo cáo**, nhập lý do và xác nhận. Tải lại để kiểm tra báo cáo biến mất khỏi hàng chờ. A, B, C không có quyền duyệt.
 5. Khi thử mất mạng, kiểm tra form giữ nội dung để gửi lại. Luôn dùng tài khoản thử nghiệm và tránh đưa thông tin cá nhân vào nhận xét công khai.
 ## 16 và 17 · Bản đồ và Quanh đây trên Android
 

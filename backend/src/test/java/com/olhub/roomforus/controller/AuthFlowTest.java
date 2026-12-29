@@ -96,18 +96,27 @@ class AuthFlowTest {
     }
 
     @Test
-    void changesPasswordOnlyWithCurrentPassword() throws Exception {
+    void changesPasswordOnlyWithTheSignedInUsersEmailCode() throws Exception {
         String email = UUID.randomUUID() + "@example.test";
         register("Người thuê", email);
         String token = "Bearer " + login(email);
         String endpoint = AUTH + "/me/password";
         http.perform(patch(endpoint).header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"currentPassword\":\"wrong-password\",\"newPassword\":\"changed-password\"}"))
+                          .content(json.writeValueAsString(Map.of("currentPassword", PASSWORD, "newPassword", "changed-password"))))
+                .andExpect(status().isBadRequest());
+        http.perform(post(endpoint + "/otp").header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isOk());
+        String code = mailSender.latestCodeFor(email);
+        assertThat(code).matches("[0-9]{6}");
+        String wrongCode = "123456".equals(code) ? "654321" : "123456";
+        http.perform(patch(endpoint).header(HttpHeaders.AUTHORIZATION, token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("code", wrongCode, "newPassword", "changed-password"))))
                 .andExpect(status().isBadRequest());
         http.perform(patch(endpoint).header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("currentPassword", PASSWORD, "newPassword", "changed-password"))))
+                        .content(json.writeValueAsString(Map.of("code", code, "newPassword", "changed-password"))))
                 .andExpect(status().isOk());
         http.perform(post(AUTH + "/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))

@@ -42,14 +42,18 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(
-            HttpSecurity http, JwtService jwtService, MessageService messages, ObjectMapper json,
+            HttpSecurity http, JwtService jwtService, AccountAccess accounts, MessageService messages, ObjectMapper json,
             LocaleResolver localeResolver) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, exception) -> {
+                .exceptionHandling(errors -> errors.accessDeniedHandler((request, response, exception) -> {
+                    response.setStatus(HttpStatus.FORBIDDEN.value());
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    json.writeValue(response.getOutputStream(), ResponseGeneral.error("FORBIDDEN", "Không có quyền truy cập."));
+                }).authenticationEntryPoint((request, response, exception) -> {
                     response.setStatus(HttpStatus.UNAUTHORIZED.value());
                     response.setContentType(MediaType.APPLICATION_JSON_VALUE);
                     response.setCharacterEncoding(StandardCharsets.UTF_8.name());
@@ -58,6 +62,9 @@ public class SecurityConfig {
                     json.writeValue(response.getOutputStream(), ResponseGeneral.error("AUTH_UNAUTHORIZED", message));
                 }))
                 .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.POST, "/api/v1/admin/login").permitAll()
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/owner-verification/reviews/**", "/api/v1/listing-reports/**").denyAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
@@ -70,8 +77,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/payment-qrs/{id}").permitAll()
                         .requestMatchers("/ws/viewing-chat/**").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
-                        .anyRequest().authenticated())
-                .addFilterBefore(new JwtAuthenticationFilter(jwtService), UsernamePasswordAuthenticationFilter.class)
+                        .anyRequest().hasRole("USER"))
+                .addFilterBefore(new JwtAuthenticationFilter(jwtService, accounts), UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
 }
